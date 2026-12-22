@@ -1,0 +1,33 @@
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { z } from 'zod';
+import { ZodPipe } from '../common/zod.pipe.js';
+import { CurrentUser, type AuthUser } from '../auth/decorators.js';
+import { TryOnService } from './tryon.service.js';
+
+const Req = z.object({
+  personAssetId: z.string().uuid(),
+  garmentItemIds: z.array(z.string().uuid()).min(1).max(5),
+  outfitId: z.string().uuid().optional(),
+  useMeasurements: z.boolean().optional(),
+  idempotencyKey: z.string().min(8).max(100), // client-generated per user action
+}).strict();
+
+@ApiTags('tryon')
+@ApiBearerAuth()
+@Controller('tryon')
+export class TryOnController {
+  constructor(private readonly t: TryOnService) {}
+  @Post()
+  create(@CurrentUser() u: AuthUser, @Body(new ZodPipe(Req)) b: z.infer<typeof Req>) {
+    return this.t.request(u.id, b);
+  }
+  @Get()
+  list(@CurrentUser() u: AuthUser) {
+    return this.t.list(u.id);
+  }
+  @Get(':id')
+  get(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.t.get(u.id, id);
+  }
+}
