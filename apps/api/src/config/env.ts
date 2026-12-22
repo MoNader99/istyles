@@ -1,0 +1,33 @@
+import { z } from 'zod';
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().default(3000),
+  HOST: z.string().default('127.0.0.1'),
+  DATABASE_URL: z.string().url(),
+  STORAGE_DIR: z.string().min(1),
+  STORAGE_MASTER_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes base64'),
+  SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  AI_PROVIDER: z.enum(['mock', 'local']).default('mock'),
+  LOCAL_AI_URL: z.string().url().default('http://127.0.0.1:8100'),
+  ANTHROPIC_API_KEY: z.string().optional().default(''),
+  JOB_CONCURRENCY: z.coerce.number().int().min(0).max(8).default(1),
+  JOB_DEFAULT_TIMEOUT_SEC: z.coerce.number().int().min(5).max(900).default(120),
+  JOB_POLL_MS: z.coerce.number().int().min(50).default(1000),
+  MAX_UPLOAD_BYTES: z.coerce.number().int().default(15 * 1024 * 1024),
+  AUTH_REGISTER_LIMIT_PER_MIN: z.coerce.number().int().default(5),
+  AUTH_LOGIN_LIMIT_PER_MIN: z.coerce.number().int().default(10),
+  IMPORT_ALLOW_PRIVATE_HOSTS: z.coerce.boolean().default(false), // tests only
+});
+
+export type Env = z.infer<typeof schema>;
+let cached: Env | undefined;
+export function env(): Env {
+  if (!cached) cached = schema.parse(process.env);
+  return cached;
+}
+export function resetEnvForTests() {
+  cached = undefined;
+}

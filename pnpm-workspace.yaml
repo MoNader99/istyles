@@ -1,0 +1,12 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  '@prisma/engines': true
+  '@scarf/scarf': false
+  argon2: true
+  prisma: true
+  sharp: true
+  esbuild: true
+minimumReleaseAgeExclude:
+  - '@nestjs/swagger@12.2.0'

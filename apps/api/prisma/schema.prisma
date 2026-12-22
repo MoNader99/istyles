@@ -1,0 +1,521 @@
+// I Styles data model. Every user-owned row carries userId; services must filter by it.
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Identity ----------
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique // stored lowercased
+  passwordHash String
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  sessions       Session[]
+  profile        Profile?
+  measurements   BodyMeasurement[]
+  preference     UserPreference?
+  assets         Asset[]
+  wardrobeItems  WardrobeItem[]
+  sourceUrls     GarmentSourceUrl[]
+  outfits        Outfit[]
+  savedLooks     SavedLook[]
+  favorites      FavoriteItem[]
+  tryOnRequests  TryOnRequest[]
+  jobs           AiJob[]
+  aiUsage        AiUsage[]
+  entitlements   UserEntitlement[]
+  credits        CreditLedger[]
+  consents       ConsentRecord[]
+  securityEvents SecurityEvent[]
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique // sha256 of opaque bearer token; raw token never stored
+  userAgent  String?   @db.VarChar(256)
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ---------- Profile ----------
+
+enum BodySetupMode {
+  NOT_SET
+  SKIPPED
+  MANUAL_MEASUREMENTS
+  MEASUREMENT_PHOTOS
+  TRYON_PHOTOS_ONLY
+}
+
+model Profile {
+  userId        String        @id @db.Uuid
+  displayName   String?       @db.VarChar(80)
+  bodySetupMode BodySetupMode @default(NOT_SET)
+  unitSystem    String        @default("metric") @db.VarChar(16)
+  updatedAt     DateTime      @updatedAt
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum MeasurementSource {
+  MANUAL
+  AI_ESTIMATE
+}
+
+// Measurement values are encrypted at rest (AES-256-GCM JSON blob).
+model BodyMeasurement {
+  id         String            @id @default(uuid()) @db.Uuid
+  userId     String            @db.Uuid
+  source     MeasurementSource @default(MANUAL)
+  payloadEnc Bytes
+  isCurrent  Boolean           @default(true)
+  createdAt  DateTime          @default(now())
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isCurrent])
+}
+
+model UserPreference {
+  userId         String   @id @db.Uuid
+  styles         String[]
+  favoriteColors String[]
+  avoidColors    String[]
+  occasions      String[]
+  fitPreference  String?  @db.VarChar(40)
+  updatedAt      DateTime @updatedAt
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ---------- Private assets ----------
+
+enum AssetKind {
+  BODY_PHOTO_MEASUREMENT
+  BODY_PHOTO_TRYON
+  GARMENT_ORIGINAL
+  GARMENT_PROCESSED
+  TRYON_RESULT
+}
+
+enum AssetStatus {
+  ACTIVE
+  DELETED
+}
+
+model Asset {
+  id          String      @id @default(uuid()) @db.Uuid
+  userId      String      @db.Uuid
+  kind        AssetKind
+  status      AssetStatus @default(ACTIVE)
+  mimeType    String      @db.VarChar(64)
+  sizeBytes   Int
+  width       Int?
+  height      Int?
+  sha256      String      @db.Char(64) // of sanitized plaintext; per-user dedupe
+  storageKey  String      @unique
+  wrappedKey  Bytes // per-asset data key, wrapped by master key
+  isSynthetic Boolean     @default(false) // true for mock/test outputs
+  createdAt   DateTime    @default(now())
+  deletedAt   DateTime?
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind, status])
+  @@index([userId, sha256])
+}
+
+// ---------- Wardrobe ----------
+
+model GarmentCategory {
+  id       String            @id @default(uuid()) @db.Uuid
+  slug     String            @unique @db.VarChar(64)
+  name     String            @db.VarChar(80)
+  parentId String?           @db.Uuid
+  parent   GarmentCategory?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children GarmentCategory[] @relation("CategoryTree")
+  items    WardrobeItem[]
+}
+
+enum ImportStatus {
+  FETCHED
+  UNSUPPORTED
+  FAILED
+}
+
+model GarmentSourceUrl {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  url       String           @db.VarChar(2048)
+  domain    String           @db.VarChar(255)
+  status    ImportStatus
+  title     String?          @db.VarChar(300)
+  brand     String?          @db.VarChar(120)
+  meta      Json?
+  error     String?          @db.VarChar(300)
+  fetchedAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  variants  ProductVariant[]
+  items     WardrobeItem[]
+
+  @@index([userId, fetchedAt])
+}
+
+model ProductVariant {
+  id          String           @id @default(uuid()) @db.Uuid
+  sourceUrlId String           @db.Uuid
+  externalId  String?          @db.VarChar(120)
+  name        String?          @db.VarChar(300)
+  color       String?          @db.VarChar(80)
+  size        String?          @db.VarChar(40)
+  priceMinor  Int?
+  currency    String?          @db.Char(3)
+  imageUrls   String[]
+  sourceUrl   GarmentSourceUrl @relation(fields: [sourceUrlId], references: [id], onDelete: Cascade)
+  items       WardrobeItem[]
+
+  @@index([sourceUrlId])
+}
+
+enum ItemStatus {
+  PROCESSING
+  READY
+  FAILED
+}
+
+model WardrobeItem {
+  id               String            @id @default(uuid()) @db.Uuid
+  userId           String            @db.Uuid
+  name             String            @db.VarChar(200)
+  brand            String?           @db.VarChar(120)
+  categoryId       String?           @db.Uuid
+  colors           String[]
+  pattern          String?           @db.VarChar(40)
+  attributes       Json?
+  aiLabels         Json? // last AI output, kept separate from user-confirmed fields
+  userCorrected    Boolean           @default(false)
+  status           ItemStatus        @default(PROCESSING)
+  originalAssetId  String?           @db.Uuid
+  processedAssetId String?           @db.Uuid
+  sourceUrlId      String?           @db.Uuid
+  variantId        String?           @db.Uuid
+  priceMinor       Int?
+  currency         String?           @db.Char(3)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category         GarmentCategory?  @relation(fields: [categoryId], references: [id])
+  sourceUrl        GarmentSourceUrl? @relation(fields: [sourceUrlId], references: [id], onDelete: SetNull)
+  variant          ProductVariant?   @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  outfitItems      OutfitItem[]
+  favorites        FavoriteItem[]
+
+  @@index([userId, createdAt])
+  @@index([userId, categoryId])
+}
+
+model FavoriteItem {
+  userId         String       @db.Uuid
+  wardrobeItemId String       @db.Uuid
+  createdAt      DateTime     @default(now())
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  item           WardrobeItem @relation(fields: [wardrobeItemId], references: [id], onDelete: Cascade)
+
+  @@id([userId, wardrobeItemId])
+}
+
+// ---------- Outfits ----------
+
+enum OutfitSource {
+  MANUAL
+  AI_SUGGESTION
+}
+
+model Outfit {
+  id         String         @id @default(uuid()) @db.Uuid
+  userId     String         @db.Uuid
+  name       String         @db.VarChar(120)
+  occasion   String?        @db.VarChar(60)
+  season     String?        @db.VarChar(20)
+  notes      String?        @db.VarChar(1000)
+  isFavorite Boolean        @default(false)
+  source     OutfitSource   @default(MANUAL)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items      OutfitItem[]
+  savedLooks SavedLook[]
+  tryOns     TryOnRequest[]
+
+  @@index([userId, createdAt])
+}
+
+model OutfitItem {
+  outfitId       String       @db.Uuid
+  wardrobeItemId String       @db.Uuid
+  position       Int          @default(0)
+  outfit         Outfit       @relation(fields: [outfitId], references: [id], onDelete: Cascade)
+  item           WardrobeItem @relation(fields: [wardrobeItemId], references: [id], onDelete: Cascade)
+
+  @@id([outfitId, wardrobeItemId])
+}
+
+model SavedLook {
+  id            String       @id @default(uuid()) @db.Uuid
+  userId        String       @db.Uuid
+  outfitId      String?      @db.Uuid
+  tryOnResultId String?      @db.Uuid
+  note          String?      @db.VarChar(500)
+  createdAt     DateTime     @default(now())
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  outfit        Outfit?      @relation(fields: [outfitId], references: [id], onDelete: SetNull)
+  tryOnResult   TryOnResult? @relation(fields: [tryOnResultId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+}
+
+// ---------- AI jobs, try-on, usage ----------
+
+enum JobType {
+  GARMENT_PROCESS
+  TRYON
+  RECOMMEND
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  TIMED_OUT
+  CANCELLED
+}
+
+// Postgres-backed queue: workers claim with SELECT ... FOR UPDATE SKIP LOCKED.
+model AiJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  userId         String    @db.Uuid
+  type           JobType
+  status         JobStatus @default(QUEUED)
+  payload        Json
+  result         Json?
+  error          String?   @db.VarChar(500)
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(2)
+  timeoutSec     Int       @default(120)
+  idempotencyKey String    @db.VarChar(128)
+  runAfter       DateTime  @default(now())
+  lockedBy       String?   @db.VarChar(64)
+  lockedAt       DateTime?
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  usage          AiUsage[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([status, runAfter])
+  @@index([userId, createdAt])
+}
+
+enum TryOnStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+model TryOnRequest {
+  id              String        @id @default(uuid()) @db.Uuid
+  userId          String        @db.Uuid
+  personAssetId   String        @db.Uuid
+  garmentItemIds  String[]      @db.Uuid
+  outfitId        String?       @db.Uuid
+  useMeasurements Boolean       @default(false)
+  provider        String        @db.VarChar(40)
+  status          TryOnStatus   @default(PENDING)
+  jobId           String?       @unique @db.Uuid
+  createdAt       DateTime      @default(now())
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  outfit          Outfit?       @relation(fields: [outfitId], references: [id], onDelete: SetNull)
+  results         TryOnResult[]
+
+  @@index([userId, createdAt])
+}
+
+model TryOnResult {
+  id         String       @id @default(uuid()) @db.Uuid
+  requestId  String       @db.Uuid
+  assetId    String       @db.Uuid
+  provider   String       @db.VarChar(40)
+  model      String?      @db.VarChar(120)
+  isMock     Boolean // mock previews must never be shown as real AI output
+  disclaimer String       @db.VarChar(300)
+  createdAt  DateTime     @default(now())
+  request    TryOnRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  savedLooks SavedLook[]
+}
+
+model AiUsage {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  jobId         String?  @db.Uuid
+  provider      String   @db.VarChar(40)
+  model         String?  @db.VarChar(120)
+  operation     String   @db.VarChar(40)
+  inputUnits    Int      @default(0)
+  outputUnits   Int      @default(0)
+  costUsdMicros BigInt   @default(0)
+  durationMs    Int?
+  createdAt     DateTime @default(now())
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job           AiJob?   @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+}
+
+// ---------- Plans, entitlements, credits (no payments yet) ----------
+
+model SubscriptionPlan {
+  id                 String            @id @default(uuid()) @db.Uuid
+  code               String            @unique @db.VarChar(40)
+  name               String            @db.VarChar(80)
+  monthlyTryOns      Int
+  monthlyAiRequests  Int
+  monthlyGarmentJobs Int
+  priceMinor         Int               @default(0)
+  currency           String            @default("USD") @db.Char(3)
+  active             Boolean           @default(true)
+  entitlements       UserEntitlement[]
+}
+
+model UserEntitlement {
+  id       String           @id @default(uuid()) @db.Uuid
+  userId   String           @db.Uuid
+  planId   String           @db.Uuid
+  startsAt DateTime         @default(now())
+  endsAt   DateTime?
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan     SubscriptionPlan @relation(fields: [planId], references: [id])
+
+  @@index([userId, startsAt])
+}
+
+enum CreditKind {
+  TRYON
+  AI_REQUEST
+  GARMENT_JOB
+}
+
+model CreditLedger {
+  id        String     @id @default(uuid()) @db.Uuid
+  userId    String     @db.Uuid
+  kind      CreditKind
+  delta     Int
+  reason    String     @db.VarChar(80)
+  jobId     String?    @unique @db.Uuid // one charge per job
+  createdAt DateTime   @default(now())
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind, createdAt])
+}
+
+// ---------- Privacy & security ----------
+
+enum ConsentType {
+  TERMS
+  PRIVACY_POLICY
+  BODY_PHOTO_PROCESSING_LOCAL
+  BODY_PHOTO_EXTERNAL_AI
+  GARMENT_EXTERNAL_AI
+}
+
+model ConsentRecord {
+  id        String      @id @default(uuid()) @db.Uuid
+  userId    String      @db.Uuid
+  type      ConsentType
+  granted   Boolean
+  version   String      @db.VarChar(20)
+  createdAt DateTime    @default(now())
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type, createdAt])
+}
+
+// Metadata only: never image content, tokens or passwords.
+model SecurityEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @db.Uuid
+  type      String   @db.VarChar(60)
+  ipHash    String?  @db.Char(64)
+  metadata  Json?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+}
+
+enum DeletionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+// Survives account deletion (no FK) as proof the deletion ran.
+model DataDeletionRequest {
+  id          String         @id @default(uuid()) @db.Uuid
+  subjectId   String         @db.Uuid
+  scope       String         @db.VarChar(40)
+  status      DeletionStatus @default(PENDING)
+  assetsCount Int            @default(0)
+  requestedAt DateTime       @default(now())
+  completedAt DateTime?
+  error       String?        @db.VarChar(300)
+
+  @@index([subjectId])
+}
+
+// ---------- Future: local retailers ----------
+
+model Retailer {
+  id             String          @id @default(uuid()) @db.Uuid
+  name           String          @db.VarChar(120)
+  domain         String          @unique @db.VarChar(255)
+  country        String?         @db.Char(2)
+  supportsImport Boolean         @default(false)
+  active         Boolean         @default(true)
+  products       RetailProduct[]
+}
+
+model RetailProduct {
+  id           String   @id @default(uuid()) @db.Uuid
+  retailerId   String   @db.Uuid
+  externalId   String   @db.VarChar(120)
+  name         String   @db.VarChar(300)
+  brand        String?  @db.VarChar(120)
+  categorySlug String?  @db.VarChar(64)
+  priceMinor   Int?
+  currency     String?  @db.Char(3)
+  imageUrl     String?  @db.VarChar(2048)
+  url          String   @db.VarChar(2048)
+  updatedAt    DateTime @updatedAt
+  retailer     Retailer @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+
+  @@unique([retailerId, externalId])
+}
