@@ -1,3 +1,4 @@
+import { File } from 'expo-file-system';
 import { API_URL } from './config';
 
 export class ApiError extends Error {
@@ -36,8 +37,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 
 export async function uploadImage<T>(path: string, file: { uri: string; mimeType?: string; name?: string }): Promise<T> {
   const fd = new FormData();
-  // React Native FormData file shape
-  fd.append('file', { uri: file.uri, type: file.mimeType ?? 'image/jpeg', name: file.name ?? 'upload.jpg' } as unknown as Blob);
+  // Expo SDK 58 fetch needs a Blob-like part; expo-file-system File implements Blob (RN's {uri,name,type} is unsupported).
+  fd.append('file', new File(file.uri) as unknown as Blob, file.name ?? 'upload.jpg');
   const res = await fetch(`${API_URL}/v1${path}`, { method: 'POST', headers: authHeaders(), body: fd, signal: AbortSignal.timeout(60_000) });
   return handle<T>(res);
 }

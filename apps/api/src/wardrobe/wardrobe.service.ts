@@ -72,11 +72,10 @@ export class WardrobeService implements OnModuleInit {
         aiLabels: labels as unknown as Prisma.InputJsonValue,
         processedAssetId: processed.id,
         status: 'READY',
-        // user-confirmed fields win over AI guesses
-        ...(item.userCorrected ? {} : {
-          colors: analysis.colors, pattern: analysis.pattern,
-          categoryId: item.categoryId ?? (await this.db.garmentCategory.findUnique({ where: { slug: analysis.category ?? '' } }))?.id,
-        }),
+        // Per-field: AI only fills what the user left empty; anything the user supplied wins.
+        ...(item.colors.length ? {} : { colors: analysis.colors }),
+        ...(item.pattern ? {} : { pattern: analysis.pattern }),
+        ...(item.categoryId ? {} : { categoryId: (await this.db.garmentCategory.findUnique({ where: { slug: analysis.category ?? '' } }))?.id }),
       },
     });
     await this.db.aiUsage.create({ data: { userId, operation: 'garment_process', provider: this.ai.meta.name, model: this.ai.meta.model } });

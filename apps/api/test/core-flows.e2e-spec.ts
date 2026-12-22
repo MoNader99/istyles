@@ -152,6 +152,18 @@ describe('core flows', () => {
       await t.http().get(`/v1/assets/${got.processedAssetId}/content`).set(auth(a.token)).expect(404);
     });
 
+    it('AI fills only fields the user left empty', async () => {
+      const a = await newUser(t.app);
+      const { item } = await addItem(a.token, { r: 25, g: 35, b: 80 }, { categorySlug: 'outerwear' });
+      await drain();
+      const got = (await t.http().get(`/v1/wardrobe/items/${item.id}`).set(auth(a.token))).body;
+      expect(got.category.slug).toBe('outerwear'); // user choice kept
+      expect(got.colors).toEqual(['navy']); // AI filled the empty field
+      const { item: i2 } = await addItem(a.token, { r: 25, g: 35, b: 80 }, { colors: ['black'] });
+      await drain();
+      expect((await t.http().get(`/v1/wardrobe/items/${i2.id}`).set(auth(a.token))).body.colors).toEqual(['black']);
+    });
+
     it('AI jobs cannot run indefinitely: a hung provider is cut off and the credit refunded', async () => {
       const a = await newUser(t.app);
       const ai = t.app.get<AiProvider>(AI_PROVIDER);
