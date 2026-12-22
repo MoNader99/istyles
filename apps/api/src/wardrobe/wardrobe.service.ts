@@ -96,9 +96,13 @@ export class WardrobeService implements OnModuleInit {
   }
 
   async getOwned(userId: string, id: string) {
-    const i = await this.db.wardrobeItem.findFirst({ where: { id, userId }, include: { category: true, sourceUrl: true, variant: true } });
+    const i = await this.db.wardrobeItem.findFirst({
+      where: { id, userId },
+      include: { category: true, sourceUrl: true, variant: true, favorites: { where: { userId }, select: { createdAt: true } } },
+    });
     if (!i) throw new NotFoundException('Item not found');
-    return i;
+    const { favorites, ...rest } = i;
+    return { ...rest, isFavorite: favorites.length > 0 };
   }
 
   /** User corrections. Marks the item corrected so later AI passes don't overwrite. */

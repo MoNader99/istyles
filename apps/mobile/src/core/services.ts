@@ -1,0 +1,73 @@
+import * as Crypto from 'expo-crypto';
+import { api, uploadImage } from './api';
+import type { Category, ImportPreview, Job, Me, Outfit, Quota, TryOnRequest, WardrobeItem } from './types';
+
+export type Picked = { uri: string; mimeType?: string; fileName?: string | null };
+const file = (p: Picked) => ({ uri: p.uri, mimeType: p.mimeType, name: p.fileName ?? 'image.jpg' });
+export const newIdempotencyKey = () => Crypto.randomUUID();
+
+export const auth = {
+  register: (email: string, password: string) => api<{ token: string }>('/auth/register', { body: { email, password } }),
+  login: (email: string, password: string) => api<{ token: string }>('/auth/login', { body: { email, password } }),
+  logout: () => api<void>('/auth/logout', { method: 'POST' }),
+};
+
+export const profile = {
+  me: () => api<Me>('/me'),
+  update: (b: Partial<{ displayName: string | null; bodySetupMode: string; unitSystem: string }>) => api('/me/profile', { method: 'PUT', body: b }),
+  setPreferences: (b: Partial<Me['preference']>) => api('/me/preferences', { method: 'PUT', body: b }),
+  setMeasurements: (m: Record<string, number>) => api('/me/measurements', { body: m }),
+  uploadBodyPhoto: (p: Picked, purpose: 'measurement' | 'tryon') =>
+    uploadImage<{ id: string }>(`/assets?kind=${purpose === 'tryon' ? 'BODY_PHOTO_TRYON' : 'BODY_PHOTO_MEASUREMENT'}`, file(p)),
+  bodyPhotos: () => api<{ id: string; kind: string }[]>('/assets?kind=BODY_PHOTO_TRYON'),
+  consents: () => api<Record<string, { granted: boolean }>>('/me/consents'),
+  setConsent: (type: string, granted: boolean) => api('/me/consents', { body: { type, granted } }),
+  quota: () => api<Quota[]>('/me/quota'),
+  deleteAccount: (password: string) => api('/me', { method: 'DELETE', body: { password, confirm: 'DELETE' } }),
+  deleteAsset: (id: string) => api<void>(`/assets/${id}`, { method: 'DELETE' }),
+};
+
+export const wardrobe = {
+  categories: () => api<Category[]>('/wardrobe/categories'),
+  list: (q: { category?: string; favorite?: boolean } = {}) =>
+    api<WardrobeItem[]>(`/wardrobe/items?${new URLSearchParams({ ...(q.category ? { category: q.category } : {}), ...(q.favorite ? { favorite: 'true' } : {}) })}`),
+  get: (id: string) => api<WardrobeItem>(`/wardrobe/items/${id}`),
+  addFromImage: async (p: Picked, fields: { name?: string; categorySlug?: string }) => {
+    const asset = await uploadImage<{ id: string }>('/assets?kind=GARMENT_ORIGINAL', file(p));
+    return api<{ item: WardrobeItem; jobId: string }>('/wardrobe/items', { body: { assetId: asset.id, ...fields } });
+  },
+  update: (id: string, b: Partial<{ name: string; brand: string | null; categorySlug: string | null; colors: string[]; pattern: string | null }>) =>
+    api<WardrobeItem>(`/wardrobe/items/${id}`, { method: 'PATCH', body: b }),
+  remove: (id: string) => api<void>(`/wardrobe/items/${id}`, { method: 'DELETE' }),
+  favorite: (id: string, on: boolean) => api(`/wardrobe/items/${id}/favorite`, { method: on ? 'PUT' : 'DELETE' }),
+  importPreview: (url: string) => api<ImportPreview>('/wardrobe/import', { body: { url }, timeoutMs: 30_000 }),
+  importConfirm: (sourceUrlId: string, b: { imageUrl: string; variantId?: string; name?: string }) =>
+    api<{ item: WardrobeItem; jobId: string }>(`/wardrobe/import/${sourceUrlId}/confirm`, { body: b, timeoutMs: 30_000 }),
+};
+
+export const outfits = {
+  list: () => api<Outfit[]>('/outfits'),
+  create: (b: { name: string; occasion?: string; itemIds: string[] }) => api<Outfit>('/outfits', { body: b }),
+  update: (id: string, b: Partial<{ name: string; itemIds: string[]; isFavorite: boolean }>) => api<Outfit>(`/outfits/${id}`, { method: 'PATCH', body: b }),
+  remove: (id: string) => api<void>(`/outfits/${id}`, { method: 'DELETE' }),
+  saveLook: (b: { outfitId?: string; tryOnResultId?: string }) => api('/looks', { body: b }),
+};
+
+export const ai = {
+  recommend: (b: { occasion?: string; season?: string; count?: number }) => api<{ jobId: string }>('/recommendations', { body: { ...b, idempotencyKey: newIdempotencyKey() } }),
+  tryOn: (b: { personAssetId: string; garmentItemIds: string[]; idempotencyKey: string; useMeasurements?: boolean }) =>
+    api<{ requestId: string; jobId: string; deduplicated: boolean }>('/tryon', { body: b }),
+  getTryOn: (id: string) => api<TryOnRequest>(`/tryon/${id}`),
+  job: (id: string) => api<Job>(`/jobs/${id}`),
+};
+
+/** Poll a job until it finishes or the client-side deadline passes (server also enforces its own timeout). */
+export async function waitForJob(id: string, { intervalMs = 1000, deadlineMs = 330_000 } = {}): Promise<Job> {
+  const end = Date.now() + deadlineMs;
+  for (;;) {
+    const j = await ai.job(id);
+    if (!['QUEUED', 'RUNNING'].includes(j.status)) return j;
+    if (Date.now() > end) throw new Error('Still processing. Check again later.');
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}

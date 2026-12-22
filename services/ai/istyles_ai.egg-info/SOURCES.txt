@@ -1,0 +1,6 @@
+pyproject.toml
+istyles_ai.egg-info/PKG-INFO
+istyles_ai.egg-info/SOURCES.txt
+istyles_ai.egg-info/dependency_links.txt
+istyles_ai.egg-info/requires.txt
+istyles_ai.egg-info/top_level.txt

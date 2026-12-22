@@ -1,0 +1,24 @@
+// Mirrors API responses used by the app. Kept UI-agnostic.
+export type JobStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMED_OUT' | 'CANCELLED';
+export interface Job { id: string; type: string; status: JobStatus; result?: any; error?: string | null }
+export interface Category { slug: string; name: string }
+export interface WardrobeItem {
+  id: string; name: string; brand?: string | null; colors: string[]; pattern?: string | null; status: 'PROCESSING' | 'READY' | 'FAILED';
+  originalAssetId?: string | null; processedAssetId?: string | null; category?: Category | null; isFavorite?: boolean;
+  aiLabels?: { isMock?: boolean; provider?: string; confidence?: number } | null; userCorrected: boolean; priceMinor?: number | null; currency?: string | null;
+}
+export interface Outfit { id: string; name: string; occasion?: string | null; season?: string | null; isFavorite: boolean; items: { wardrobeItemId: string; item: { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null } }[] }
+export interface ImportPreview {
+  supported: boolean; sourceUrlId: string; reason?: string; fallback?: 'image_upload'; name?: string; brand?: string; category?: string;
+  priceMinor?: number; currency?: string; imageUrls?: string[]; variants?: { id: string; name?: string; color?: string; size?: string; imageUrls: string[] }[];
+}
+export interface TryOnResult { id: string; assetId: string; isMock: boolean; disclaimer: string; provider: string }
+export interface TryOnRequest { id: string; status: 'PENDING' | 'COMPLETED' | 'FAILED'; results: TryOnResult[] }
+export interface Me {
+  id: string; email: string;
+  profile: { displayName?: string | null; bodySetupMode: string; unitSystem: string };
+  preference: { styles: string[]; favoriteColors: string[]; avoidColors: string[]; occasions: string[] };
+  measurements: { values: Record<string, number>; updatedAt: string } | null;
+}
+export interface Suggestion { itemIds: string[]; reason: string; score: number }
+export interface Quota { kind: string; limit: number; used: number }
