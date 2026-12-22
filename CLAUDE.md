@@ -1,0 +1,11 @@
+# I Styles — Claude Code rules
+- Isolated personal project. Never touch Spotter repos, company credentials or config.
+- Read DEVELOPMENT_PROGRESS.md first; update it after each milestone (concise).
+- Local-only: no paid services, no cloud deploys, no public servers without founder approval.
+- Never claim a feature works without a test that ran. Never disable tests/security checks.
+- UI = neutral functional test screens only. Business logic stays out of UI components.
+- Postgres: isolated instance `.local/pgdata`, port 54329 (`scripts/db.sh start|stop`). Never touch other Postgres services.
+- Python: `services/ai/.venv` (uv). Never use other projects' venvs.
+- Keep ≥35 GB free disk. One heavy simulator/AI workload at a time (16 GB RAM).
+- Verify model licenses (commercial use) before adoption; AI providers behind interfaces; mock outputs labeled.
+- Never send body photos to external providers without explicit consent record.
