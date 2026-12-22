@@ -5,6 +5,8 @@ import io
 import numpy as np
 from PIL import Image
 
+Image.MAX_IMAGE_PIXELS = 40_000_000  # decompression-bomb guard (PIL errors above 2x this)
+
 NAMED = {
     "black": (20, 20, 20), "white": (240, 240, 240), "grey": (128, 128, 128), "navy": (25, 35, 80), "blue": (40, 90, 200),
     "light blue": (150, 190, 230), "red": (200, 30, 30), "burgundy": (110, 20, 40), "pink": (240, 150, 180),

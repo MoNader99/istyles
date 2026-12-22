@@ -37,6 +37,7 @@ export interface ProviderMeta {
   model: string;
   isMock: boolean;
   external: boolean; // sends data off this machine
+  tryOnCategories?: readonly string[]; // garment category slugs this provider's try-on supports; undefined = all
 }
 
 export interface AiProvider {

@@ -16,13 +16,25 @@
 - API (NestJS 12, Prisma 7.10.1, Postgres 17): auth sessions, encrypted assets, profile/measurements (encrypted), preferences, consent,
   quota/plans/credits, PG job queue (idempotent, timeout, reaper, refunds), mock+local AI providers, rule stylist, wardrobe,
   SSRF-safe URL import + fallback, outfits, saved looks, favorites, try-on (consent-gated, 1 garment MVP), account deletion.
-- Tests: `cd apps/api && pnpm test:e2e` → 31/31 pass (real istyles_test DB).
+- Tests: see TESTING.md (API e2e 33/33, AI service 23 pass + 1 heavy opt-in test run separately and passed).
 - `scripts/verify-persistence.sh` → PASS: fresh migrations, worker in live server, restart persistence, backup/restore.
 - Seed: categories, plans (free, founder), founder@istyles.local + partner@istyles.local (passwords in .local/test-accounts.txt, 0600).
 
+- Mobile (Expo 58): Android phone (pixel_8) + tablet (pixel_tablet), API 36, verified manually: login, add item via
+  photo picker, encrypted upload, background job, catalog image, profile photo, consent, mock try-on with labels,
+  cold-restart session, partner account isolation. Dev networking: docs/DEVICES.md.
+- Local try-on (2026-12-23): FASHN VTON v1.5, Apache-only path (NC parser stubbed), MPS bf16 63 s/image, 7.5 GB peak.
+  Live end to end through API → queue → AI service → encrypted result PASS (throwaway account, deleted afterwards).
+- Fixed: Expo 58 FormData upload; the AI overwrote user-set fields; Metro host check; try-on/catalog output was stored
+  unsanitized with a hard-coded MIME type (now re-encoded).
+- Docs: README, API_DOCUMENTATION (+docs/openapi.json), TESTING, KNOWN_LIMITATIONS, docs/DEVICES.md.
+
 ## In progress
-- Mobile app (Expo) + Android emulator builds.
+- iPhone/iPad simulators.
 ## Blockers
-- Xcode: needs founder App Store install (Apple ID). iOS sim builds blocked until then.
+- Xcode 27.3 installed, but the licence is not accepted. Founder must run `sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch`.
 ## Decisions
+- Try-on: FASHN VTON v1.5 adopted (Apache-2.0). Rejected for licence: CatVTON, IDM-VTON, OOTDiffusion, FitDiT, OmniTry, RMBG-2.0, FASHN parser.
+- `.env` keeps AI_PROVIDER=mock (light, deterministic). Use `scripts/ai.sh start` + `AI_PROVIDER=local` for real try-on.
+- pnpm audit: 3 advisories in Expo build tooling only; not patched (risk of breaking Expo); revisit on the next SDK.
 - Native Homebrew Postgres 17 binaries + separate data dir instead of Docker (saves RAM); Docker Compose file kept for VPS stage.

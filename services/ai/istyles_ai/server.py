@@ -9,7 +9,7 @@ import psutil
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
-from . import garment, models
+from . import garment, models, tryon
 
 MAX_BYTES = 15 * 1024 * 1024
 app = FastAPI(title="I Styles local AI", version="0.1.0")
@@ -41,3 +41,27 @@ async def catalog(image: UploadFile = File(...)):
     async with _sem:
         png = await asyncio.to_thread(garment.catalog, data)
     return Response(png, media_type="image/png")
+
+
+@app.post("/tryon")
+async def tryon_endpoint(person: UploadFile = File(...), garment_image: UploadFile = File(...),
+                         category: str = Form("")):
+    if category not in tryon.CATEGORY:
+        raise HTTPException(422, f"unsupported garment category: {category or 'none'}")
+    if not os.path.exists(os.path.join(tryon.WEIGHTS, "model.safetensors")):
+        raise HTTPException(503, "try-on weights not installed")
+    try:
+        p_img, g_img = garment.load(await read(person)), garment.load(await read(garment_image))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "invalid image")
+    async with _sem:  # one heavy job at a time; a cancelled caller cannot interrupt a running diffusion loop
+        def work():
+            pipe = models.get("fashn-vton", lambda: tryon.build(dtype=os.environ.get("TRYON_DTYPE", "bf16")))
+            return tryon.run(pipe, p_img, g_img, category)[0]
+        t = time.time()
+        img = await asyncio.to_thread(work)
+    buf = io.BytesIO(); img.save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png",
+                    headers={"X-Model": tryon.MODEL_ID, "X-Elapsed-S": f"{time.time() - t:.1f}"})

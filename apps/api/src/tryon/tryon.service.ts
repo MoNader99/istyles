@@ -5,6 +5,8 @@ import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
 import { ConsentService } from '../consent/consent.service.js';
 import { AI_PROVIDER, FIT_DISCLAIMER, MOCK_DISCLAIMER, type AiProvider } from '../ai/provider.js';
 import { decryptJson } from '../common/crypto.js';
+import { sanitizeImage } from '../assets/image-sanitizer.js';
+import { env } from '../config/env.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 
 export const TRYON_MAX_GARMENTS = Number(process.env.TRYON_MAX_GARMENTS ?? 1); // MVP: one garment, one preview
@@ -30,8 +32,11 @@ export class TryOnService implements OnModuleInit {
     if (b.garmentItemIds.length > TRYON_MAX_GARMENTS) throw new BadRequestException(`MVP supports ${TRYON_MAX_GARMENTS} garment(s) per try-on`);
     const person = await this.assets.getOwned(userId, b.personAssetId);
     if (person.kind !== 'BODY_PHOTO_TRYON') throw new BadRequestException('personAssetId must be a BODY_PHOTO_TRYON upload');
-    const items = await this.db.wardrobeItem.findMany({ where: { userId, id: { in: b.garmentItemIds } } });
+    const items = await this.db.wardrobeItem.findMany({ where: { userId, id: { in: b.garmentItemIds } }, include: { category: true } });
     if (items.length !== new Set(b.garmentItemIds).size) throw new BadRequestException('One or more garments not found');
+    const supported = this.ai.meta.tryOnCategories;
+    if (supported && items.some((i) => !supported.includes(i.category?.slug ?? '')))
+      throw new BadRequestException({ message: 'Try-on does not support this garment category yet', supportedCategories: supported });
     if (b.outfitId && !(await this.db.outfit.findFirst({ where: { id: b.outfitId, userId } }))) throw new NotFoundException('Outfit not found');
 
     const consentType = this.ai.meta.external ? 'BODY_PHOTO_EXTERNAL_AI' : 'BODY_PHOTO_PROCESSING_LOCAL';
@@ -75,7 +80,9 @@ export class TryOnService implements OnModuleInit {
     const isMock = this.ai.meta.isMock;
     const results = [];
     for (const img of images.slice(0, 3)) {
-      const a = await this.assets.storeSanitized(userId, 'TRYON_RESULT', img, 'image/jpeg', undefined, undefined, isMock);
+      // provider output is untrusted bytes: re-encode it (validates format, strips metadata, true MIME type)
+      const clean = await sanitizeImage(img, env().MAX_UPLOAD_BYTES).catch(() => { throw new PermanentJobError('provider returned an invalid image'); });
+      const a = await this.assets.storeSanitized(userId, 'TRYON_RESULT', clean.data, clean.mimeType, clean.width, clean.height, isMock);
       results.push(await this.db.tryOnResult.create({
         data: { requestId: req.id, assetId: a.id, provider: this.ai.meta.name, model: this.ai.meta.model, isMock, disclaimer: isMock ? `${MOCK_DISCLAIMER} ${FIT_DISCLAIMER}` : FIT_DISCLAIMER },
       }));

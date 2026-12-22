@@ -6,6 +6,7 @@ import { JobsService } from '../src/jobs/jobs.service.js';
 import { AI_PROVIDER, type AiProvider } from '../src/ai/provider.js';
 import { isPublicAddress } from '../src/wardrobe/safe-fetch.js';
 import { resetEnvForTests } from '../src/config/env.js';
+import { LocalAiProvider } from '../src/ai/local.provider.js';
 
 const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
 
@@ -268,6 +269,69 @@ describe('core flows', () => {
       await t.http().get(`/v1/assets/${res.results[0].assetId}/content`).set(auth(b.token)).expect(404);
       await t.http().post('/v1/looks').set(auth(a.token)).send({ tryOnResultId: res.results[0].id }).expect(201);
       await t.http().post('/v1/looks').set(auth(b.token)).send({ tryOnResultId: res.results[0].id }).expect(404);
+    });
+
+    it('local provider: rejects unsupported categories before charging, sends one garment over loopback, labels real output, refunds on failure', async () => {
+      const bodies: string[] = [];
+      let fail = false;
+      const png = await sharp({ create: { width: 576, height: 864, channels: 3, background: { r: 10, g: 20, b: 30 } } }).png().toBuffer();
+      const fake: Server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          bodies.push(`${req.method} ${req.url}\n${Buffer.concat(chunks).toString('latin1')}`);
+          if (fail) { res.writeHead(500).end('boom'); return; }
+          res.writeHead(200, { 'content-type': 'image/png' }).end(png);
+        });
+      });
+      await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+      const prevUrl = process.env.LOCAL_AI_URL;
+      process.env.LOCAL_AI_URL = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
+      resetEnvForTests();
+      const local = new LocalAiProvider();
+      const ai = t.app.get<AiProvider>(AI_PROVIDER) as AiProvider & { meta: AiProvider['meta'] };
+      const orig = { meta: ai.meta, tryOn: ai.tryOn };
+      Object.assign(ai, { meta: local.meta, tryOn: local.tryOn.bind(local) });
+      try {
+        const a = await newUser(t.app);
+        await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
+        const shoe = await addItem(a.token, undefined, { categorySlug: 'shoes' });
+        const top = await addItem(a.token, undefined, { categorySlug: 'tops' });
+        await jobs.tick(5);
+        const person = (await t.http().post('/v1/assets?kind=BODY_PHOTO_TRYON').set(auth(a.token)).attach('file', await testJpeg(), 'p.jpg').expect(201)).body.id;
+
+        const rej = await t.http().post('/v1/tryon').set(auth(a.token)).send({ personAssetId: person, garmentItemIds: [shoe.item.id], idempotencyKey: 'local-shoe-1' }).expect(400);
+        expect(rej.body.supportedCategories).toEqual(['tops', 'outerwear', 'bottoms', 'dresses']);
+        expect(await t.db.aiJob.count({ where: { userId: a.id, type: 'TRYON' } })).toBe(0); // nothing queued, nothing charged
+
+        const ok = (await t.http().post('/v1/tryon').set(auth(a.token)).send({ personAssetId: person, garmentItemIds: [top.item.id], idempotencyKey: 'local-top-1' }).expect(201)).body;
+        await jobs.tick();
+        expect(bodies).toHaveLength(1);
+        expect(bodies[0]).toMatch(/^POST \/tryon/);
+        expect(bodies[0]).toMatch(/name="person"/);
+        expect(bodies[0]).toMatch(/name="garment_image"/);
+        expect(bodies[0]).toMatch(/name="category"\r\n\r\ntops\r\n/);
+        const res = (await t.http().get(`/v1/tryon/${ok.requestId}`).set(auth(a.token)).expect(200)).body;
+        expect(res.status).toBe('COMPLETED');
+        expect(res.results[0]).toMatchObject({ isMock: false, provider: 'local' });
+        expect(res.results[0].disclaimer).toMatch(/does not show physical fit/);
+        expect(res.results[0].disclaimer).not.toMatch(/MOCK/);
+        const img = await t.http().get(`/v1/assets/${res.results[0].assetId}/content`).set(auth(a.token)).expect(200);
+        expect(img.headers['x-istyles-synthetic']).toBeUndefined();
+        expect(img.headers['content-type']).toBe('image/png'); // true type of the provider's PNG, not a hard-coded JPEG
+
+        fail = true;
+        const bad = (await t.http().post('/v1/tryon').set(auth(a.token)).send({ personAssetId: person, garmentItemIds: [top.item.id], idempotencyKey: 'local-top-2' }).expect(201)).body;
+        await jobs.tick();
+        expect((await t.db.aiJob.findUniqueOrThrow({ where: { id: bad.jobId } })).status).toBe('FAILED');
+        expect(await t.db.creditLedger.count({ where: { jobId: bad.jobId } })).toBe(0); // refunded
+        expect((await t.http().get(`/v1/tryon/${bad.requestId}`).set(auth(a.token))).body.status).toBe('FAILED');
+      } finally {
+        Object.assign(ai, orig);
+        if (prevUrl === undefined) delete process.env.LOCAL_AI_URL; else process.env.LOCAL_AI_URL = prevUrl;
+        resetEnvForTests();
+        await new Promise((r) => fake.close(r));
+      }
     });
 
     it('enforces monthly quota', async () => {

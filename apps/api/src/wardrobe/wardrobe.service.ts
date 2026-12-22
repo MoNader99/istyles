@@ -5,6 +5,8 @@ import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
 import { AI_PROVIDER, type AiProvider } from '../ai/provider.js';
 import { FetchBlockedError, UrlRejectedError, robotsAllows, safeFetch, validateUrl } from './safe-fetch.js';
 import { guessCategory, parseProductHtml } from './product-parser.js';
+import { env } from '../config/env.js';
+import { sanitizeImage } from '../assets/image-sanitizer.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 
 export interface ItemInput {
@@ -64,7 +66,8 @@ export class WardrobeService implements OnModuleInit {
     const { data } = await this.assets.readOwned(userId, item.originalAssetId);
     const analysis = await this.ai.analyzeGarment(data, signal);
     const catalog = await this.ai.catalogImage(data, signal);
-    const processed = await this.assets.storeSanitized(userId, 'GARMENT_PROCESSED', catalog, 'image/png', 1024, 1024, this.ai.meta.isMock);
+    const clean = await sanitizeImage(catalog, env().MAX_UPLOAD_BYTES).catch(() => { throw new PermanentJobError('provider returned an invalid image'); });
+    const processed = await this.assets.storeSanitized(userId, 'GARMENT_PROCESSED', clean.data, clean.mimeType, clean.width, clean.height, this.ai.meta.isMock);
     const labels = { ...analysis, provider: this.ai.meta.name, model: this.ai.meta.model, isMock: this.ai.meta.isMock };
     await this.db.wardrobeItem.update({
       where: { id: item.id },

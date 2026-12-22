@@ -1,0 +1,27 @@
+# API documentation
+
+- Base URL (dev): `http://127.0.0.1:3000`, routes under `/v1` (except `/health`).
+- Interactive docs: `/docs` (Swagger UI, non-production only). Machine-readable spec: `docs/openapi.json`
+  (export again with `curl -s http://127.0.0.1:3000/docs-json -o docs/openapi.json`).
+- Auth: `Authorization: Bearer <opaque session token>` from `/v1/auth/login`. Every route requires it except
+  `/health`, `/v1/auth/register` and `/v1/auth/login`.
+- Ownership: resources owned by another user return **404** (never 403), so their existence is not revealed.
+- Errors: `400` validation or rejected URL, `401` no or invalid session, `402` quota exhausted,
+  `404` not found or not owned, `403` missing consent, `409` email already registered, `413` file too large, `429` rate limited.
+- Async work: AI endpoints return `{ jobId }`. Poll `GET /v1/jobs/{id}` until the status is `SUCCEEDED`, `FAILED`,
+  `CANCELLED` or `TIMED_OUT`. Send a client-generated body `idempotencyKey` so a retried request
+  returns the same job and is charged once.
+
+| Area | Routes |
+|---|---|
+| Health | `GET /health` |
+| Auth | `POST /v1/auth/{register,login,logout,logout-all}` |
+| Assets (encrypted images) | `POST /v1/assets` (multipart `file`, `kind`), `GET /v1/assets`, `GET /v1/assets/{id}/content`, `DELETE /v1/assets/{id}` |
+| Me | `GET/DELETE /v1/me` (delete needs `password` + `confirm:"DELETE"`), `PUT /v1/me/profile`, `PUT /v1/me/preferences`, `GET/POST /v1/me/measurements` (encrypted at rest), `GET/POST /v1/me/consents` |
+| Billing | `GET /v1/me/quota`, `GET /v1/me/ai-usage` |
+| Jobs | `GET /v1/jobs/{id}`, `POST /v1/jobs/{id}/cancel` |
+| Wardrobe | `GET /v1/wardrobe/categories`, `GET/POST /v1/wardrobe/items`, `GET/PATCH/DELETE /v1/wardrobe/items/{id}`, `PUT/DELETE /v1/wardrobe/items/{id}/favorite` |
+| Retailer import | `POST /v1/wardrobe/import` (`{url}` gives a preview or `{fallback}`), `POST /v1/wardrobe/import/{sourceUrlId}/confirm` |
+| Outfits & looks | `GET/POST /v1/outfits`, `GET/PATCH/DELETE /v1/outfits/{id}`, `GET/POST /v1/looks`, `DELETE /v1/looks/{id}` |
+| Try-on | `POST /v1/tryon` (1 garment, needs consent), `GET /v1/tryon`, `GET /v1/tryon/{id}` (`isMock`, `disclaimer`) |
+| Stylist | `POST /v1/recommendations` |

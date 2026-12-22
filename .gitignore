@@ -16,3 +16,7 @@ ios/
 coverage/
 .DS_Store
 models/
+vendor/
+weights/
+.venv/
+services/ai/bench/out_*.png
