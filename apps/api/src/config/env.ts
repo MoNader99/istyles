@@ -19,7 +19,7 @@ const schema = z.object({
   MAX_UPLOAD_BYTES: z.coerce.number().int().default(15 * 1024 * 1024),
   AUTH_REGISTER_LIMIT_PER_MIN: z.coerce.number().int().default(5),
   AUTH_LOGIN_LIMIT_PER_MIN: z.coerce.number().int().default(10),
-  IMPORT_ALLOW_PRIVATE_HOSTS: z.coerce.boolean().default(false), // tests only
+  IMPORT_TEST_ALLOW_HOSTS: z.string().default(''), // comma-separated exact hosts; tests only, never set in dev/prod
 });
 
 export type Env = z.infer<typeof schema>;

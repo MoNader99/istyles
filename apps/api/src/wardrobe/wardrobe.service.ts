@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AssetsService } from '../assets/assets.service.js';
 import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
 import { AI_PROVIDER, type AiProvider } from '../ai/provider.js';
-import { FetchBlockedError, robotsAllows, safeFetch, validateUrl } from './safe-fetch.js';
+import { FetchBlockedError, UrlRejectedError, robotsAllows, safeFetch, validateUrl } from './safe-fetch.js';
 import { guessCategory, parseProductHtml } from './product-parser.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 
@@ -160,7 +160,7 @@ export class WardrobeService implements OnModuleInit {
       };
     } catch (e) {
       if (e instanceof FetchBlockedError) {
-        if (/not allowed/.test(e.message)) throw new BadRequestException(e.message);
+        if (e instanceof UrlRejectedError) throw new BadRequestException(e.message);
         return fallback(e.message);
       }
       throw e;

@@ -6,6 +6,9 @@ import ipaddr from 'ipaddr.js';
 import { env } from '../config/env.js';
 
 export class FetchBlockedError extends Error {}
+/** Security-policy violation (bad scheme, credentials, private/internal destination). Always a hard 400. */
+export class UrlRejectedError extends FetchBlockedError {}
+const testHosts = () => new Set(env().NODE_ENV === 'test' ? env().IMPORT_TEST_ALLOW_HOSTS.split(',').filter(Boolean) : []);
 
 export interface SafeFetchOptions {
   maxBytes: number;
@@ -34,17 +37,17 @@ export function validateUrl(raw: string): URL {
   try {
     u = new URL(raw);
   } catch {
-    throw new FetchBlockedError('Invalid URL');
+    throw new UrlRejectedError('Invalid URL');
   }
-  const allowHttp = env().IMPORT_ALLOW_PRIVATE_HOSTS; // test mode only
-  if (u.protocol !== 'https:' && !(allowHttp && u.protocol === 'http:')) throw new FetchBlockedError('Only https URLs are allowed');
-  if (u.username || u.password) throw new FetchBlockedError('Credentials in URL are not allowed');
-  if (u.port && !allowHttp && u.port !== '443') throw new FetchBlockedError('Non-standard ports are not allowed');
-  if (raw.length > 2048) throw new FetchBlockedError('URL too long');
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  if (ipaddr.isValid(host) && !allowHttp && !isPublicAddress(host)) throw new FetchBlockedError('Destination not allowed');
+  const allowHttp = testHosts().has(host); // exact-host test allowlist only
+  if (u.protocol !== 'https:' && !(allowHttp && u.protocol === 'http:')) throw new UrlRejectedError('Only https URLs are allowed');
+  if (u.username || u.password) throw new UrlRejectedError('Credentials in URL are not allowed');
+  if (u.port && !allowHttp && u.port !== '443') throw new UrlRejectedError('Non-standard ports are not allowed');
+  if (raw.length > 2048) throw new UrlRejectedError('URL too long');
+  if (ipaddr.isValid(host) && !allowHttp && !isPublicAddress(host)) throw new UrlRejectedError('Destination not allowed');
   if (!allowHttp && (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')))
-    throw new FetchBlockedError('Destination not allowed');
+    throw new UrlRejectedError('Destination not allowed');
   return u;
 }
 
@@ -53,8 +56,8 @@ const guardedLookup: LookupFunction = (hostname, options, cb) => {
   dnsLookup(hostname, { ...options, all: true }, (err, addrs) => {
     if (err) return cb(err, '', 4);
     const list = addrs as unknown as { address: string; family: number }[];
-    if (!env().IMPORT_ALLOW_PRIVATE_HOSTS && (list.length === 0 || list.some((a) => !isPublicAddress(a.address))))
-      return cb(new FetchBlockedError('Destination not allowed'), '', 4);
+    if (!testHosts().has(hostname) && (list.length === 0 || list.some((a) => !isPublicAddress(a.address))))
+      return cb(new UrlRejectedError('Destination not allowed'), '', 4);
     if ((options as { all?: boolean }).all) return (cb as unknown as (e: null, a: typeof list) => void)(null, list);
     cb(null, list[0].address, list[0].family);
   });

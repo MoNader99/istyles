@@ -34,6 +34,7 @@ describe('core flows', () => {
       if (req.url === '/p/blog') return res.writeHead(200, { 'content-type': 'text/html' }).end('<html><head><title>Blog</title></head></html>');
       if (req.url === '/private/x') return res.writeHead(200, { 'content-type': 'text/html' }).end('<html></html>');
       if (req.url === '/redirect-internal') return res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data' }).end();
+      if (req.url === '/redirect-private-https') return res.writeHead(301, { location: 'https://10.1.2.3/admin' }).end();
       if (req.url === '/img/shirt.jpg') return res.writeHead(200, { 'content-type': 'image/jpeg' }).end(productJpeg);
       if (req.url === '/huge') { res.writeHead(200, { 'content-type': 'text/html' }); res.write('x'.repeat(3_100_000)); return res.end(); }
       res.writeHead(404).end();
@@ -46,7 +47,7 @@ describe('core flows', () => {
     await t.app.close();
   });
   const drain = async () => { for (let i = 0; i < 50 && (await t.db.aiJob.count({ where: { status: 'QUEUED' } })); i++) await jobs.tick(8); };
-  const allowLocalShop = (on: boolean) => { process.env.IMPORT_ALLOW_PRIVATE_HOSTS = on ? 'true' : ''; resetEnvForTests(); };
+  const allowLocalShop = (on: boolean) => { process.env.IMPORT_TEST_ALLOW_HOSTS = on ? '127.0.0.1' : ''; resetEnvForTests(); };
   afterEach(() => allowLocalShop(false));
 
   async function uploadGarment(token: string, color = { r: 200, g: 30, b: 30 }, w = 64, h = 64) {
@@ -73,10 +74,11 @@ describe('core flows', () => {
     it('re-validates redirects to internal addresses', async () => {
       allowLocalShop(true);
       const u = await newUser(t.app);
-      // in test mode private hosts are allowed, so prove the redirect hop itself is re-validated via fallback path
-      const r = await t.http().post('/v1/wardrobe/import').set(auth(u.token)).send({ url: `${shopUrl}/redirect-internal` });
-      expect([200, 400]).toContain(r.status);
-      if (r.status === 200) expect(r.body.supported).toBe(false);
+      // only 127.0.0.1 is test-allowlisted; the redirect hop to the cloud-metadata IP must be refused
+      const r = await t.http().post('/v1/wardrobe/import').set(auth(u.token)).send({ url: `${shopUrl}/redirect-internal` }).expect(400);
+      expect(r.body.message).toMatch(/not allowed|Only https/);
+      const r2 = await t.http().post('/v1/wardrobe/import').set(auth(u.token)).send({ url: `${shopUrl}/redirect-private-https` }).expect(400);
+      expect(r2.body.message).toMatch(/not allowed/);
     });
   });
 
