@@ -179,7 +179,7 @@ async def render_raw(request: Request, images: list[UploadFile] = File(...), pro
 async def render_tryon(request: Request, person: UploadFile = File(...), garments: list[UploadFile] = File(...),
                        outfit: str = Form(...), seeds: str = Form("1,2"), steps: int = Form(4),
                        framing: str = Form("studio"), garment_side: int = Form(384), person_side: int = Form(768),
-                       image_format: str = Form("png"), max_side: int = Form(0), format: str = Form("json")):
+                       image_format: str = Form("webp"), max_side: int = Form(0), format: str = Form("json")):
     """person photo + garment images + outfit spec (JSON list, same order as garments) -> outfit images.
 
     outfit item: {"name": "cream overshirt", "slot": "base|mid|outer|bottom|shoes|accessory", "wear": "open|closed|tucked|untucked|..."}
@@ -265,7 +265,7 @@ async def check_photo(request: Request, person: UploadFile = File(...)):
 
 
 @router.post("/render/stage")
-async def stage_photo(request: Request, person: UploadFile = File(...), image_format: str = Form("jpeg"),
+async def stage_photo(request: Request, person: UploadFile = File(...), image_format: str = Form("webp"),
                       max_side: int = Form(0), framing: str = Form("studio")):
     """A person photo cut out and framed on the flat #ECE7DF stage, exactly as try-on results are (no GPU
     generation; the cutout uses the PC GPU when online). Returns the image itself."""

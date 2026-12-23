@@ -352,3 +352,11 @@ def test_stage_is_flat_app_colour_and_restage_repaints_background(monkeypatch):
     monkeypatch.setattr(person_prep, "_mask", lambda img: m)
     out = np.asarray(person_prep.restage(im))
     assert tuple(out[5, 5]) == (0xEC, 0xE7, 0xDF) and tuple(out[80, 50]) == (30, 30, 90)
+
+
+def test_tryon_default_output_is_webp(client, monkeypatch):
+    import inspect
+    assert inspect.signature(render.render_tryon).parameters["image_format"].default.default == "webp"
+    assert inspect.signature(render.stage_photo).parameters["image_format"].default.default == "webp"
+    b64, mime = person_prep.encode(Image.new("RGB", (64, 96), (10, 20, 30)), "webp")
+    assert mime == "image/webp" and base64.b64decode(b64)[8:12] == b"WEBP"

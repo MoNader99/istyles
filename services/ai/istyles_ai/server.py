@@ -7,6 +7,7 @@ import os
 import time
 
 import psutil
+from PIL import Image
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
@@ -94,7 +95,10 @@ async def catalog(image: UploadFile = File(...), what: str = Form("")):
                       [gpu._jpeg(item, 768)], 768, 960, 4, [1])   # measured: same shot as 1024/896x1120, 13 s vs 20 s
             try:
                 res = BROKER.run_sync(job, 120)
-                return base64.b64decode(res["images"][0]["png_b64"]), "flux2-klein-4b (PC GPU)"
+                shot = Image.open(io.BytesIO(base64.b64decode(res["images"][0]["png_b64"]))).convert("RGB")
+                buf = io.BytesIO()
+                shot.save(buf, "WEBP", quality=90, method=4)   # smallest download at equal quality
+                return buf.getvalue(), "flux2-klein-4b (PC GPU)"
             except Exception:
                 pass
         return garment.catalog(data, garment.default_mask_fn()), "local cutout"

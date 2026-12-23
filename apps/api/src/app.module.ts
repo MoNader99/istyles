@@ -25,6 +25,8 @@ import { TryOnService } from './tryon/tryon.service.js';
 import { TryOnController } from './tryon/tryon.controller.js';
 import { RecommendationsController, RecommendationsService } from './recommendations/recommendations.js';
 import { AccountController } from './account/account.controller.js';
+import { TodayController } from './today/today.controller.js';
+import { TodayService } from './today/today.service.js';
 
 @Module({
   imports: [
@@ -35,10 +37,10 @@ import { AccountController } from './account/account.controller.js';
   ],
   controllers: [
     HealthController, AuthController, AssetsController, ProfileController, ConsentController, BillingController,
-    JobsController, WardrobeController, OutfitsController, TryOnController, RecommendationsController, AccountController,
+    JobsController, WardrobeController, OutfitsController, TryOnController, RecommendationsController, AccountController, TodayController,
   ],
   providers: [
-    AuthService, AssetsService, ConsentService, QuotaService, JobsService, WardrobeService, TryOnService, RecommendationsService,
+    AuthService, AssetsService, ConsentService, QuotaService, JobsService, WardrobeService, TryOnService, RecommendationsService, TodayService,
     { provide: StorageDriver, useClass: LocalFsStorageDriver },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

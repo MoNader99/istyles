@@ -7,7 +7,7 @@ export const MAX_DIMENSION = 4096;
 
 export interface SanitizedImage {
   data: Buffer;
-  mimeType: 'image/jpeg' | 'image/png';
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
   width: number;
   height: number;
 }
@@ -28,7 +28,12 @@ export async function sanitizeImage(input: Buffer, maxBytes: number): Promise<Sa
       fit: 'inside',
       withoutEnlargement: true,
     });
-    const keepAlpha = ft.mime === 'image/png' || ft.mime === 'image/webp';
+    // WebP stays WebP (keeps alpha, far smaller than PNG: try-on results and product shots arrive as WebP)
+    if (ft.mime === 'image/webp') {
+      const { data, info } = await img.webp({ quality: 88, alphaQuality: 100 }).toBuffer({ resolveWithObject: true });
+      return { data, mimeType: 'image/webp', width: info.width, height: info.height };
+    }
+    const keepAlpha = ft.mime === 'image/png';
     const { data, info } = keepAlpha
       ? await img.png({ compressionLevel: 8 }).toBuffer({ resolveWithObject: true })
       : await img.jpeg({ quality: 90, mozjpeg: true }).toBuffer({ resolveWithObject: true });

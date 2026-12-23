@@ -62,10 +62,12 @@ export class RenderTryOnProvider extends LocalAiProvider {
     fd.append('outfit', JSON.stringify(spec.map((s) => s.item)));
     fd.append('seeds', env().RENDER_SEEDS);
     fd.append('format', 'json');
+    fd.append('image_format', 'webp'); // smallest at equal quality; the sanitizer keeps it WebP
+    fd.append('max_side', '1536');
     const r = await fetch(`${env().LOCAL_AI_URL}/render/tryon`, { method: 'POST', body: fd, signal });
     if (!r.ok) throw new Error(`outfit render failed: ${r.status} ${(await r.text()).slice(0, 200)}`);
-    const j = (await r.json()) as { images?: { png_b64?: string }[] };
-    const imgs = (j.images ?? []).map((x) => x.png_b64).filter((x): x is string => !!x).map((b) => Buffer.from(b, 'base64'));
+    const j = (await r.json()) as { images?: { image_b64?: string; png_b64?: string }[] };
+    const imgs = (j.images ?? []).map((x) => x.image_b64 ?? x.png_b64).filter((x): x is string => !!x).map((b) => Buffer.from(b, 'base64'));
     if (!imgs.length) throw new Error('outfit render returned no image');
     return imgs; // best first (ranked by the renderer)
   }
