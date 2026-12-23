@@ -36,6 +36,20 @@ async def analyze(image: UploadFile = File(...)):
         return await asyncio.to_thread(garment.analyze, data)
 
 
+@app.post("/garment/check-photo")
+async def garment_check_photo(image: UploadFile = File(...)):
+    """Local check of a garment photo before analysis: {usable, reasons, retake_advice}."""
+    from . import garment_check
+    try:
+        img = garment.load(await read(image))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "invalid image")
+    async with _sem:
+        return await asyncio.to_thread(garment_check.check, img)
+
+
 @app.post("/garment/catalog")
 async def catalog(image: UploadFile = File(...)):
     data = await read(image)

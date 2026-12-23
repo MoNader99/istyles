@@ -54,7 +54,7 @@ def _desc(it: Item, img: int) -> str:
     return (f"the {name} from image {img}" + (f" ({it.details})" if it.details else "") + (f", {w}" if w else ""))
 
 
-def build(items: list[Item], framing: str = "studio") -> str:
+def build(items: list[Item], framing: str = "studio", feet_visible: bool = True) -> str:
     idx = {id(it): k + 2 for k, it in enumerate(items)}
     tops = sorted([it for it in items if it.slot in LAYER_ORDER], key=lambda it: LAYER_ORDER[it.slot])
     lines = []
@@ -76,8 +76,12 @@ def build(items: list[Item], framing: str = "studio") -> str:
         elif it.slot == "accessory":
             lines.append(f"- Accessory: {_desc(it, idx[id(it)])}.")
     shoes = [it for it in items if it.slot == "shoes"]
-    lines.append(f"- On his feet: {_desc(shoes[0], idx[id(shoes[0])])}." if shoes
-                 else "- On his feet: keep exactly the same shoes as in image 1.")
+    if feet_visible:
+        lines.append(f"- On his feet: {_desc(shoes[0], idx[id(shoes[0])])}." if shoes
+                     else "- On his feet: keep exactly the same shoes as in image 1.")
+    else:
+        shoes = []      # feet are outside the photo: never invent legs or shoes
+        lines.append("- His legs continue past the bottom edge of the image exactly as in image 1; do not show his feet.")
     colours = [f"the {it.name} is {it.color}" for it in items if it.color]
     listed = ", ".join(it.name for it in items)
     return (
@@ -86,14 +90,15 @@ def build(items: list[Item], framing: str = "studio") -> str:
         "body shape, build, height and proportions, the same pose, arms, hands and framing, the same background "
         "and lighting.\n"
         "Remove all of the clothes he wears in image 1"
-        + ("" if shoes else " except his shoes") + " and dress him in this outfit, layered from the inside out:\n" + "\n".join(lines) + "\n"
+        + ("" if shoes or not feet_visible else " except his shoes") + " and dress him in this outfit, layered from the inside out:\n" + "\n".join(lines) + "\n"
         "Copy every garment exactly from its reference image: the same colour, fabric, knit or weave texture, pattern, "
         "collar, buttons, zips, pockets, cuffs and length. Every garment stays a separate piece with its own clear "
         "edges, and the layers sit naturally one over the other. Do not merge garments, and add no clothing that is "
         f"not listed: no extra t-shirt, vest, scarf, hat or belt. He wears only: {listed}. "
         + (f"Keep each colour separate: {'; '.join(colours)}. " if colours else "")
-        + "Natural fit and folds for his build. He stands on the studio floor with a soft natural contact shadow "
-        "under his shoes. Photorealistic, sharp, natural skin texture, no text."
+        + "Natural fit and folds for his build. "
+        + ("He stands on the studio floor with a soft natural contact shadow under his shoes. " if feet_visible else "")
+        + "Photorealistic, sharp, natural skin texture, no text."
     )
 
 

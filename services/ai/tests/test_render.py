@@ -174,3 +174,56 @@ def test_inner_layer_not_scored_under_closed_jacket():
     items = [outfit_prompt.Item.parse({"name": "tee", "slot": "base"}),
              outfit_prompt.Item.parse({"name": "coat", "slot": "outer", "wear": "closed"})]
     assert outfit_score.scorable_slots(items) == [None, "outer"]
+
+
+def test_check_photo_reports_no_person(client, monkeypatch):
+    monkeypatch.setattr(person_prep, "_mask", lambda img: np.zeros((img.height, img.width), np.uint8))
+    r = client.post("/render/check-photo", files=[("person", ("p.png", png(size=(300, 600))))])
+    assert r.status_code == 200 and r.json()["usable"] is False and r.json()["issues"] == ["no_person"]
+
+
+def _gmask(box, size=(800, 1000), extra=None):
+    def fn(img):
+        m = np.zeros((size[1], size[0]), np.uint8)
+        x0, y0, x1, y1 = box; m[y0:y1, x0:x1] = 255
+        if extra:
+            a0, b0, a1, b1 = extra; m[b0:b1, a0:a1] = 255
+        return m
+    return fn
+
+
+def _garment_img(size=(800, 1000)):
+    im = Image.new("RGB", size, (235, 232, 228)); d = ImageDraw.Draw(im)
+    for i in range(0, size[0], 8):
+        d.line((i, 0, i, size[1]), fill=(120 + i % 50, 60, 60))   # texture so it is not "blurry"
+    return im
+
+
+def test_garment_check_good_and_cut_off():
+    from istyles_ai import garment_check
+    ok = garment_check.check(_garment_img(), _gmask((100, 100, 700, 900)))
+    assert ok["usable"] and "cut_off" not in ok["reasons"]
+    cut = garment_check.check(_garment_img(), _gmask((0, 100, 700, 900)))
+    assert cut["usable"] and "cut_off" in cut["reasons"] and cut["retake_advice"]   # warn, do not block
+
+
+def test_garment_check_multiple_and_none():
+    from istyles_ai import garment_check
+    two = garment_check.check(_garment_img(), _gmask((50, 100, 350, 900), extra=(450, 100, 750, 900)))
+    assert "multiple_items" in two["reasons"]
+    none = garment_check.check(_garment_img(), _gmask((0, 0, 0, 0)))
+    assert none["reasons"] == ["no_item"] and not none["usable"]
+
+
+@pytest.mark.parametrize("dx", [-30, 30])
+def test_restore_follows_a_large_head_move(dx):
+    framed = _face_scene()
+    mask = np.zeros((person_prep.H, person_prep.W), np.uint8)
+    mask[80:710, 320:500] = 255
+    meta = {"face": (360.0, 90.0, 100.0, 130.0), "mask": mask}
+    gen = _face_scene(dx=dx)
+    ImageDraw.Draw(gen).ellipse((388 + dx, 120, 402 + dx, 160), fill=(90, 60, 40))
+    out, info = person_prep.restore_identity(framed, meta, gen)
+    assert info["restored"], info
+    assert abs(info["shift_px"] - abs(dx)) < 4
+    assert np.asarray(out).astype(int)[140, 395 + dx].sum() < 200    # real eye lands where the head now is

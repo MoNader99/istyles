@@ -11,6 +11,10 @@ case "${1:-status}" in
       nohup .venv/bin/uvicorn istyles_ai.server:app --host 127.0.0.1 --port 8100 > "$R/.local/ai.log" 2>&1 & echo $! > "$PID"
     for i in $(seq 30); do curl -sf 127.0.0.1:8100/health && echo && exit 0; sleep 1; done; echo "failed, see .local/ai.log"; exit 1 ;;
   stop) [ -f "$PID" ] && kill "$(cat "$PID")" 2>/dev/null; rm -f "$PID"
+    # the recorded PID can be a wrapper shell: also stop the listener on 8100 if it is this service
+    for p in $(lsof -ti tcp:8100 -sTCP:LISTEN 2>/dev/null); do
+      ps -o command= -p "$p" | grep -q "istyles_ai.server:app" && kill "$p"
+    done
     for i in $(seq 20); do curl -sf 127.0.0.1:8100/health >/dev/null || break; sleep 1; done
     curl -sf 127.0.0.1:8100/health >/dev/null && echo "still running (not started by this script?)" || echo stopped ;;
   status) curl -sf 127.0.0.1:8100/health || echo "not running" ;;

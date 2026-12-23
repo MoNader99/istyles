@@ -170,27 +170,45 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
         framed, meta = await asyncio.to_thread(person_prep.frame, p_img, framing)
     except ValueError as e:
         raise HTTPException(422, str(e))
-    prompt = outfit_prompt.build(items, framing)
+    prompt = outfit_prompt.build(items, framing, feet_visible=meta["feet_visible"])
     side = max(384, min(int(garment_side), 1024))
     refs = [_jpeg(framed, 1248, 95)] + [_jpeg(g, side) for g in g_imgs]
     job = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), _seeds(seeds))
     res = await BROKER.run(job)
     res["images"] = await asyncio.to_thread(_finish, framed, meta, res["images"], items, g_imgs)
-    return _png_out(res, format, {"prompt": prompt, "framing": framing})
+    return _png_out(res, format, {"prompt": prompt, "framing": framing, "photo_quality": meta["quality"]})
 
 
 def _finish(framed, meta, images, items, g_imgs):
     """Restore the real face, then rank by garment colour fidelity (best first)."""
     from . import outfit_score, person_prep
-    images = person_prep.restore_identity_all(framed, meta, images)
     slots = outfit_score.scorable_slots(items)
-    for it in images:
+    if not meta.get("feet_visible", True):
+        slots = [None if s == "shoes" else s for s in slots]
+    for it in images:   # score the generated image (generation size, matches meta["mask"]) before upscaling
         im = Image.open(io.BytesIO(base64.b64decode(it["png_b64"])))
         it["check"] = outfit_score.score(im, meta, slots, g_imgs)
+    images = person_prep.restore_identity_all(framed, meta, images)
     images.sort(key=lambda it: (it["check"]["colour_delta_e"] is None, it["check"]["colour_delta_e"] or 0))
     for rank, it in enumerate(images, 1):
         it["rank"] = rank
     return images
+
+
+@router.post("/render/check-photo")
+async def check_photo(request: Request, person: UploadFile = File(...)):
+    """Fast photo check before try-on (no GPU): problems and plain-language advice for a retake."""
+    _client_local(request)
+    from . import person_prep
+    img = await _read_image(person)
+    try:
+        _, meta = await asyncio.to_thread(person_prep.frame, img)
+    except ValueError as e:
+        return {"usable": False, "issues": ["no_person"], "advice": [str(e)]}
+    q = meta["quality"]
+    blocking = {"no_face"}
+    return {"usable": not (blocking & set(q["issues"])), "issues": q["issues"], "advice": q["advice"],
+            "face_found": meta["face"] is not None, "feet_visible": meta["feet_visible"]}
 
 
 @router.post("/render/product")
