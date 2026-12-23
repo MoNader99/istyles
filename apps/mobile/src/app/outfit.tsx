@@ -84,6 +84,8 @@ export default function OutfitBuilder() {
         </View>
         <Err error={error} />
         {id && <Animated.View entering={FadeIn} exiting={FadeOut} style={{ gap: space.m }}>
+          <Btn icon="person.crop.rectangle" title="Try it on" testID="outfit-tryon"
+            onPress={() => { router.back(); setTimeout(() => router.navigate({ pathname: '/tryon', params: { outfitId: id } }), 300); }} />
           <Btn kind="secondary" icon="bookmark" title="Save to lookbook" onPress={() => outfits.saveLook({ outfitId: id }).then(() => haptic.success()).catch(setError)} />
           <Btn kind="destructive" icon="trash" title="Delete outfit" onPress={remove} />
         </Animated.View>}

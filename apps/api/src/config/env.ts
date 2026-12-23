@@ -12,7 +12,9 @@ const schema = z.object({
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   AI_PROVIDER: z.enum(['mock', 'local']).default('mock'),
   /** Try-on can stay on the mock while garment processing runs locally (try-on peaks ~7.5 GB). Defaults to AI_PROVIDER. */
-  AI_TRYON_PROVIDER: z.enum(['mock', 'local']).optional(),
+  AI_TRYON_PROVIDER: z.enum(['mock', 'local', 'render']).optional(),
+  /** Seeds per outfit render (each seed = one candidate image; more = slower). */
+  RENDER_SEEDS: z.string().regex(/^\d+(,\d+){0,3}$/).default('1'),
   LOCAL_AI_URL: z.string().url().default('http://127.0.0.1:8100'),
   ANTHROPIC_API_KEY: z.string().optional().default(''),
   JOB_CONCURRENCY: z.coerce.number().int().min(0).max(8).default(1),

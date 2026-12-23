@@ -9,7 +9,6 @@ import { sanitizeImage } from '../assets/image-sanitizer.js';
 import { env } from '../config/env.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 
-export const TRYON_MAX_GARMENTS = Number(process.env.TRYON_MAX_GARMENTS ?? 1); // MVP: one garment, one preview
 
 @Injectable()
 export class TryOnService implements OnModuleInit {
@@ -29,7 +28,8 @@ export class TryOnService implements OnModuleInit {
   }
 
   async request(userId: string, b: { personAssetId: string; garmentItemIds: string[]; outfitId?: string; useMeasurements?: boolean; idempotencyKey: string }) {
-    if (b.garmentItemIds.length > TRYON_MAX_GARMENTS) throw new BadRequestException(`MVP supports ${TRYON_MAX_GARMENTS} garment(s) per try-on`);
+    const max = this.ai.meta.maxGarments ?? 1;
+    if (!b.garmentItemIds.length || b.garmentItemIds.length > max) throw new BadRequestException(`This try-on takes 1 to ${max} piece(s)`);
     const person = await this.assets.getOwned(userId, b.personAssetId);
     if (person.kind !== 'BODY_PHOTO_TRYON') throw new BadRequestException('personAssetId must be a BODY_PHOTO_TRYON upload');
     const items = await this.db.wardrobeItem.findMany({ where: { userId, id: { in: b.garmentItemIds } }, include: { category: true } });
@@ -44,7 +44,7 @@ export class TryOnService implements OnModuleInit {
       throw new ForbiddenException({ message: 'Consent required before processing body photos', consentType });
 
     const { job, created } = await this.jobs.enqueue({
-      userId, type: 'TRYON', idempotencyKey: `tryon:${b.idempotencyKey}`, credit: 'TRYON', timeoutSec: 300, maxAttempts: 1,
+      userId, type: 'TRYON', idempotencyKey: `tryon:${b.idempotencyKey}`, credit: 'TRYON', timeoutSec: this.ai.meta.tryOnTimeoutSec ?? 300, maxAttempts: 1,
       payload: { requestId: 'pending' },
       within: async (tx, j) => {
         const req = await tx.tryOnRequest.create({
@@ -68,7 +68,7 @@ export class TryOnService implements OnModuleInit {
     const garments = await Promise.all(items.map(async (i) => {
       const id = i.processedAssetId ?? i.originalAssetId;
       if (!id) throw new PermanentJobError('garment image missing');
-      return { data: (await this.assets.readOwned(userId, id)).data, category: i.category?.slug };
+      return { data: (await this.assets.readOwned(userId, id)).data, category: i.category?.slug, name: i.name, colors: i.colors };
     }));
     let measurements: Record<string, number> | undefined;
     if (req.useMeasurements) {

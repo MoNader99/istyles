@@ -243,7 +243,9 @@ describe('core flows', () => {
       expect(denied.body.consentType).toBe('BODY_PHOTO_PROCESSING_LOCAL');
       await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
 
-      await t.http().post('/v1/tryon').set(auth(a.token)).send({ ...body, garmentItemIds: [garment.item.id, garment2.item.id] }).expect(400); // MVP: one garment
+      await t.http().post('/v1/tryon').set(auth(a.token)).send({ ...body, garmentItemIds: Array(7).fill(garment.item.id) }).expect(400); // at most 6 pieces
+      await t.http().post('/v1/tryon').set(auth(a.token)).send({ ...body, garmentItemIds: [] }).expect(400);
+      void garment2;
       await t.http().post('/v1/tryon').set(auth(b.token)).send(body).expect(404); // B can't use A's photo
       await t.http().post('/v1/tryon').set(auth(a.token)).send({ ...body, personAssetId: garment.item.id }).expect(404);
 
@@ -343,6 +345,35 @@ describe('core flows', () => {
       for (let i = 0; i < limit; i++)
         await t.http().post('/v1/tryon').set(auth(a.token)).send({ personAssetId: person, garmentItemIds: [g.item.id], idempotencyKey: `quota-key-${i}` }).expect(201);
       await t.http().post('/v1/tryon').set(auth(a.token)).send({ personAssetId: person, garmentItemIds: [g.item.id], idempotencyKey: 'quota-key-over' }).expect(402);
+    });
+  });
+
+  describe('outfit try-on', () => {
+    it('tries a saved outfit on in one request (all its pieces), while a one-piece model still refuses outfits', async () => {
+      const a = await newUser(t.app);
+      const top = await addItem(a.token, undefined, { categorySlug: 'tops' });
+      const bottom = await addItem(a.token, { r: 20, g: 30, b: 90 }, { categorySlug: 'bottoms' });
+      const shoes = await addItem(a.token, { r: 40, g: 30, b: 20 }, { categorySlug: 'shoes' });
+      await jobs.tick(5);
+      const ids = [top.item.id, bottom.item.id, shoes.item.id];
+      const outfit = (await t.http().post('/v1/outfits').set(auth(a.token)).send({ name: 'Weekend', itemIds: ids }).expect(201)).body;
+      const person = (await t.http().post('/v1/assets?kind=BODY_PHOTO_TRYON').set(auth(a.token)).attach('file', await testJpeg(), 'p.jpg').expect(201)).body.id;
+      await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
+
+      const r = await t.http().post('/v1/tryon').set(auth(a.token)).send({ personAssetId: person, garmentItemIds: ids, outfitId: outfit.id, idempotencyKey: 'outfit-tap-001' }).expect(201);
+      await jobs.tick(10);
+      const res = (await t.http().get(`/v1/tryon/${r.body.requestId}`).set(auth(a.token)).expect(200)).body;
+      expect(res).toMatchObject({ status: 'COMPLETED', outfitId: outfit.id });
+      expect([...res.garmentItemIds].sort()).toEqual([...ids].sort());
+      expect(res.results[0]).toMatchObject({ isMock: true });
+
+      const ai = t.app.get<AiProvider>(AI_PROVIDER) as AiProvider & { meta: AiProvider['meta'] };
+      const orig = ai.meta;
+      Object.assign(ai, { meta: new LocalAiProvider().meta });
+      try {
+        const no = await t.http().post('/v1/tryon').set(auth(a.token)).send({ personAssetId: person, garmentItemIds: [top.item.id, bottom.item.id], idempotencyKey: 'outfit-tap-002' }).expect(400);
+        expect(no.body.message).toMatch(/1 to 1 piece/);
+      } finally { Object.assign(ai, { meta: orig }); }
     });
   });
 

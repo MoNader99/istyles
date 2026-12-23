@@ -2,9 +2,11 @@ import { Global, Module } from '@nestjs/common';
 import { AI_PROVIDER, TRYON_PROVIDER, type AiProvider } from './provider.js';
 import { MockAiProvider } from './mock.provider.js';
 import { LocalAiProvider } from './local.provider.js';
+import { RenderTryOnProvider } from './render.provider.js';
 import { env } from '../config/env.js';
 
-const make = (k: 'mock' | 'local'): AiProvider => (k === 'local' ? new LocalAiProvider() : new MockAiProvider());
+const make = (k: 'mock' | 'local' | 'render'): AiProvider =>
+  k === 'render' ? new RenderTryOnProvider() : k === 'local' ? new LocalAiProvider() : new MockAiProvider();
 
 @Global()
 @Module({

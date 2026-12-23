@@ -1,10 +1,10 @@
-import type { AiProvider, GarmentAnalysis, RecommendInput, TryOnInput } from './provider.js';
+import type { AiProvider, GarmentAnalysis, ProviderMeta, RecommendInput, TryOnInput } from './provider.js';
 import { recommendByRules } from './rule-stylist.js';
 import { env } from '../config/env.js';
 
 /** Calls the on-device Python service (services/ai) over loopback only. Nothing leaves the machine. */
 export class LocalAiProvider implements AiProvider {
-  readonly meta = {
+  readonly meta: ProviderMeta = {
     name: 'local', model: 'garment: heuristics; try-on: fashn-vton-1.5 (Apache-2.0)', isMock: false, external: false,
     // must match services/ai/istyles_ai/tryon.py CATEGORY (ambiguous categories are rejected, not guessed)
     tryOnCategories: ['tops', 'outerwear', 'bottoms', 'dresses'] as const,

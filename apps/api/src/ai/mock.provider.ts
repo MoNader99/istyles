@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import type { AiProvider, GarmentAnalysis, RecommendInput, TryOnInput } from './provider.js';
+import type { ProviderMeta, AiProvider, GarmentAnalysis, RecommendInput, TryOnInput } from './provider.js';
 import { nameColor } from './color.js';
 import { recommendByRules } from './rule-stylist.js';
 
@@ -14,7 +14,7 @@ const sleep = (ms: number, signal: AbortSignal) =>
  * MOCK_DELAY_MS lets tests simulate slow/hung providers.
  */
 export class MockAiProvider implements AiProvider {
-  readonly meta = { name: 'mock', model: 'mock-v1', isMock: true, external: false };
+  readonly meta: ProviderMeta = { name: 'mock', model: 'mock-v1', isMock: true, external: false, maxGarments: 6 };
   constructor(private readonly delayMs = Number(process.env.MOCK_DELAY_MS ?? 0)) {}
 
   async analyzeGarment(image: Buffer, signal: AbortSignal): Promise<GarmentAnalysis> {

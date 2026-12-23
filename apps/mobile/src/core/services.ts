@@ -58,7 +58,7 @@ export const outfits = {
 
 export const ai = {
   recommend: (b: { occasion?: string; season?: string; count?: number }) => api<{ jobId: string }>('/recommendations', { body: { ...b, idempotencyKey: newIdempotencyKey() } }),
-  tryOn: (b: { personAssetId: string; garmentItemIds: string[]; idempotencyKey: string; useMeasurements?: boolean }) =>
+  tryOn: (b: { personAssetId: string; garmentItemIds: string[]; outfitId?: string; idempotencyKey: string; useMeasurements?: boolean }) =>
     api<{ requestId: string; jobId: string; deduplicated: boolean }>('/tryon', { body: b }),
   getTryOn: (id: string) => api<TryOnRequest>(`/tryon/${id}`),
   job: (id: string) => api<Job>(`/jobs/${id}`),

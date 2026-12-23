@@ -1,20 +1,21 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { captureResult } from '../../../core/capture-result';
 import { ai, newIdempotencyKey, outfits, profile, waitForJob, wardrobe } from '../../../core/services';
 import type { TryOnRequest } from '../../../core/types';
-import { AuthImage, Btn, Display, Err, Icon, Overline, Pressy, Screen, TextTabs, Txt, capWidth, gutterFor, haptic, useMeasuredWidth, ease, rise } from '../../../ui/kit';
+import { Collage } from '../../../ui/collage';
+import { AuthImage, Btn, Segmented, Display, Err, Icon, Overline, Pressy, Screen, TextTabs, Txt, capWidth, gutterFor, haptic, useMeasuredWidth, ease, rise } from '../../../ui/kit';
 import { palette, radius, space, tileFor, useTheme } from '../../../ui/theme';
 
 const INK = '#1C1B17';
 
 /** Calm "working" veil over the stage: a breathing glyph and an honest timer. */
-function Working({ since }: { since: number }) {
+function Working({ since, hint }: { since: number; hint: string }) {
   const [s, setS] = useState(0);
   const p = useSharedValue(1);
   useEffect(() => { p.value = withRepeat(withSequence(withTiming(0.45, { duration: 1100, easing: Easing.inOut(Easing.sin) }), withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.sin) })), -1); }, [p]);
@@ -24,7 +25,7 @@ function Working({ since }: { since: number }) {
     <Animated.View entering={FadeIn.duration(300)} style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(246,234,212,0.82)', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
       <Animated.View style={[{ width: 64, height: 64, borderRadius: 32, backgroundColor: '#FFFAF2', alignItems: 'center', justifyContent: 'center' }, a]}><Icon name="sparkles" size={26} color={INK} weight="light" /></Animated.View>
       <Display size={24} color={INK}>Dressing you…</Display>
-      <Txt v="footnote" color="#6F6650">{s}s · usually about a minute, on this Mac</Txt>
+      <Txt v="footnote" color="#6F6650" style={{ textAlign: 'center', paddingHorizontal: 24 }}>{s}s · {hint}</Txt>
     </Animated.View>
   );
 }
@@ -37,6 +38,12 @@ export default function TryOn() {
   const photos = useQuery({ queryKey: ['bodyPhotos'], queryFn: profile.bodyPhotos });
   const items = useQuery({ queryKey: ['items', 'all'], queryFn: () => wardrobe.list() });
   const consents = useQuery({ queryKey: ['consents'], queryFn: profile.consents });
+  const looks = useQuery({ queryKey: ['outfits'], queryFn: outfits.list });
+  // "Try on" from a saved outfit opens here with that outfit chosen.
+  const params = useLocalSearchParams<{ outfitId?: string }>();
+  const [mode, setMode] = useState<'piece' | 'outfit'>(params.outfitId ? 'outfit' : 'piece');
+  const [outfitId, setOutfitId] = useState<string | undefined>(params.outfitId);
+  useEffect(() => { if (params.outfitId) { setMode('outfit'); setOutfitId(params.outfitId); setResult(undefined); } }, [params.outfitId]);
   const [person, setPerson] = useState<string>();
   const [garment, setGarment] = useState<string>();
   const [cat, setCat] = useState('all');
@@ -56,6 +63,10 @@ export default function TryOn() {
   }, [ready]);
   const shown = cat === 'all' ? ready : ready.filter((i) => i.category?.slug === cat);
   const piece = ready.find((i) => i.id === garment);
+  const readyIds = new Set(ready.map((i) => i.id));
+  const outfit = looks.data?.find((o) => o.id === outfitId);
+  const outfitIds = outfit?.items.map((x) => x.wardrobeItemId).filter((id) => readyIds.has(id)) ?? [];
+  const chosen = mode === 'outfit' ? outfitIds : garment ? [garment] : [];
   const res = result?.results[0];
   // Start with your most recent photo on the stage, so the fitting room never opens empty.
   useEffect(() => { if (!person && photos.data?.length) setPerson(photos.data[0].id); }, [photos.data, person]);
@@ -75,11 +86,12 @@ export default function TryOn() {
   useEffect(() => captureResult.on((r) => { if (r.kind === 'person') { setPerson(r.assetId); setResult(undefined); } }), []);
   const addPhoto = () => router.push({ pathname: '/capture', params: { kind: 'person' } });
   const generate = async () => {
-    if (!person || !garment) return;
+    if (!person || !chosen.length) return;
     setBusy(true); setError(undefined); setResult(undefined); setSaved(false); setShowOriginal(false); setSince(Date.now());
     try {
-      const r = await ai.tryOn({ personAssetId: person, garmentItemIds: [garment], idempotencyKey: key.current });
-      const j = await waitForJob(r.jobId);
+      const isOutfit = mode === 'outfit' && !!outfit;
+      const r = await ai.tryOn({ personAssetId: person, garmentItemIds: chosen, outfitId: isOutfit ? outfit.id : undefined, idempotencyKey: key.current });
+      const j = await waitForJob(r.jobId, { intervalMs: 2000, deadlineMs: isOutfit ? 960_000 : 330_000 });
       key.current = newIdempotencyKey();
       if (j.status !== 'SUCCEEDED') throw new Error(j.error ?? 'The try-on could not finish. Please try again.');
       setResult(await ai.getTryOn(r.requestId)); haptic.success();
@@ -87,6 +99,7 @@ export default function TryOn() {
   };
   const pickPerson = (id: string) => { haptic.select(); setPerson(id); setResult(undefined); };
   const pickPiece = (id: string) => { haptic.select(); setGarment(id); setResult(undefined); };
+  const pickOutfit = (id: string) => { haptic.select(); setOutfitId(id); setResult(undefined); };
 
   /* Consent */
   const consent = consents.data && !consented ? (
@@ -94,8 +107,8 @@ export default function TryOn() {
       style={{ backgroundColor: '#E9EAD9', borderRadius: 24, padding: two ? 32 : 22, gap: space.m, flexDirection: two ? 'row' : 'column', alignItems: two ? 'center' : 'stretch' }}>
       <View style={{ flex: two ? 1 : undefined, gap: 6 }}>
         <Overline color="#5F6047">Private by design</Overline>
-        <Display size={two ? 30 : 26} color={INK}>Your photos stay on this Mac.</Display>
-        <Txt v="subhead" color="#55563F">Try-on runs on your own local server. Body photos are encrypted and never sent to an outside AI service. Turn this off any time in Me › Privacy.</Txt>
+        <Display size={two ? 30 : 26} color={INK}>Your photos stay on your own devices.</Display>
+        <Txt v="subhead" color="#55563F">Try-on runs on your Mac and your home PC. Body photos are encrypted and never sent to a cloud AI service. Turn this off any time in Me › Privacy.</Txt>
       </View>
       <Btn title="Allow private try-on" icon="lock.shield" testID="consent-local" style={{ alignSelf: two ? 'center' : 'flex-start', backgroundColor: INK }}
         onPress={async () => { await profile.setConsent('BODY_PHOTO_PROCESSING_LOCAL', true); haptic.success(); await qc.invalidateQueries({ queryKey: ['consents'] }); }} />
@@ -125,14 +138,20 @@ export default function TryOn() {
             <Txt v="caption" color="#FFFFFF" style={{ fontWeight: '600', letterSpacing: 0.6 }}>{res.isMock ? 'TEST IMAGE · not real AI' : 'AI preview'}</Txt>
           </View>)}
 
-        {piece && !showResult && (
+        {mode === 'outfit' && outfit && !showResult && (
+          <Animated.View key={outfit.id} entering={FadeInDown.duration(320).easing(ease).withInitialValues(rise)}
+            style={{ position: 'absolute', right: 14, bottom: 14, width: two ? 132 : 108, borderRadius: 18, backgroundColor: '#FFFAF2', padding: 6, gap: 4, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } }}>
+            <Collage pieces={outfit.items.map((x) => x.item)} width={(two ? 132 : 108) - 12} seed={outfit.id} ratio={1.1} />
+            <Txt v="caption" color={INK} numberOfLines={1} style={{ paddingHorizontal: 4, paddingBottom: 2 }}>{outfit.name}</Txt>
+          </Animated.View>)}
+        {mode === 'piece' && piece && !showResult && (
           <Animated.View key={piece.id} entering={FadeInDown.duration(320).easing(ease).withInitialValues(rise)}
             style={{ position: 'absolute', right: 14, bottom: 14, width: two ? 116 : 92, borderRadius: 18, backgroundColor: '#FFFAF2', padding: 6, gap: 4, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } }}>
             <AuthImage assetId={piece.processedAssetId} bg={tileFor(t, piece.id)} inset={8} style={{ width: '100%', aspectRatio: 0.85, borderRadius: 13 }} />
             <Txt v="caption" color={INK} numberOfLines={1} style={{ paddingHorizontal: 4, paddingBottom: 2 }}>{piece.name}</Txt>
           </Animated.View>)}
 
-        {busy && <Working since={since} />}
+        {busy && <Working since={since} hint={mode === 'outfit' ? 'a whole outfit can take a few minutes' : 'usually about a minute'} />}
       </View>
 
       {res && !busy && (
@@ -181,10 +200,30 @@ export default function TryOn() {
       </Pressy>
     );
   };
+  const oW = pCols ? Math.floor((panelW - 10 * (Math.min(pCols, 3) - 1)) / Math.min(pCols, 3)) : 132;
+  const outfitThumb = (o: NonNullable<typeof looks.data>[number]) => {
+    const on = outfitId === o.id;
+    return (
+      <Pressy key={o.id} testID={`tryon-outfit-${o.id}`} onPress={() => pickOutfit(o.id)} accessibilityRole="button" accessibilityLabel={o.name} accessibilityState={{ selected: on }} hapticOnPress={false} scaleTo={0.97} style={{ width: oW, gap: 6 }}>
+        <View style={{ borderRadius: 20, padding: 2, borderWidth: 2, borderColor: on ? t.text : 'transparent' }}>
+          <Collage pieces={o.items.map((x) => x.item)} width={oW - 8} seed={o.id} ratio={1.1} />
+        </View>
+        <Txt v="footnote" numberOfLines={1} style={{ paddingHorizontal: 4 }}>{o.name}</Txt>
+      </Pressy>
+    );
+  };
+  const outfitPicker = !looks.data?.length
+    ? <Txt v="subhead" color={t.text2}>Save an outfit first, then try the whole look on here.</Txt>
+    : pCols
+      ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, rowGap: 14 }}>{looks.data.map(outfitThumb)}</View>
+      : <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -g, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: g, gap: 10 }}>{looks.data.map(outfitThumb)}</ScrollView>;
+
   const pieces = (
     <View style={{ gap: space.m }}>
-      <Overline>02 · The piece</Overline>
-      {ready.length === 0
+      <Overline>02 · What to try</Overline>
+      <Segmented testID="tryon-mode" value={mode} onChange={(v) => { haptic.select(); setMode(v); setResult(undefined); }}
+        options={[{ value: 'piece', label: 'A piece' }, { value: 'outfit', label: 'An outfit' }]} />
+      {mode === 'outfit' ? outfitPicker : ready.length === 0
         ? <Txt v="subhead" color={t.text2}>Add tops, bottoms or dresses to your closet to try them on.</Txt>
         : <>
           <TextTabs items={cats} value={cat} onChange={setCat} inset={!two} />
@@ -197,8 +236,8 @@ export default function TryOn() {
 
   const cta = (
     <View style={{ gap: space.s }}>
-      <Btn title={busy ? 'Dressing you…' : 'Try it on'} icon="sparkles" testID="tryon-go" onPress={generate} busy={busy} disabled={!consented || !person || !garment} />
-      {(!person || !garment) && <Txt v="caption" color={t.text3} style={{ textAlign: 'center' }}>{!person ? 'Choose a photo of you first.' : 'Now choose a piece.'}</Txt>}
+      <Btn title={busy ? 'Dressing you…' : mode === 'outfit' ? 'Try the outfit on' : 'Try it on'} icon="sparkles" testID="tryon-go" onPress={generate} busy={busy} disabled={!consented || !person || !chosen.length} />
+      {(!person || !chosen.length) && <Txt v="caption" color={t.text3} style={{ textAlign: 'center' }}>{!person ? 'Choose a photo of you first.' : mode === 'outfit' ? 'Now choose an outfit.' : 'Now choose a piece.'}</Txt>}
       <Err error={error} />
     </View>
   );

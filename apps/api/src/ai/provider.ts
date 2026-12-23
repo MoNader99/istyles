@@ -29,7 +29,7 @@ export interface OutfitSuggestion {
 }
 export interface TryOnInput {
   person: Buffer;
-  garments: { data: Buffer; category?: string }[];
+  garments: { data: Buffer; category?: string; name?: string; colors?: string[] }[];
   measurements?: Record<string, number>;
 }
 export interface ProviderMeta {
@@ -38,6 +38,8 @@ export interface ProviderMeta {
   isMock: boolean;
   external: boolean; // sends data off this machine
   tryOnCategories?: readonly string[]; // garment category slugs this provider's try-on supports; undefined = all
+  maxGarments?: number; // pieces per try-on (default 1)
+  tryOnTimeoutSec?: number; // job deadline (default 300)
 }
 
 export interface AiProvider {

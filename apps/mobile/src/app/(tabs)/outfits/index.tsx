@@ -38,6 +38,8 @@ export default function Outfits() {
                 <View style={{ gap: 3 }}>
                   <Overline>{[o.occasion, `${o.items.length} ${o.items.length === 1 ? 'piece' : 'pieces'}`].filter(Boolean).join(' · ')}</Overline>
                   <Display size={21} lines={1}>{o.name}</Display>
+                  <Txt v="footnote" color={t.text} style={{ textDecorationLine: 'underline', marginTop: 4 }} accessibilityRole="button" testID={`outfit-tryon-${o.id}`}
+                    onPress={() => router.navigate({ pathname: '/tryon', params: { outfitId: o.id } })}>Try on</Txt>
                 </View>
               </Pressy>
             </Animated.View>
