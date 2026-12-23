@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { captureResult } from '../../core/capture-result';
 import { profile } from '../../core/services';
-import { Icon, PersonImage, Pressy, Skeleton, Txt, haptic } from '../../ui/kit';
+import { Icon, PersonImage, Pressy, Skeleton, Spinner, Txt, haptic } from '../../ui/kit';
+import { useStudioMaking } from '../studio-pending';
 import { space, useTheme } from '../../ui/theme';
 
 /** Keeps a chosen photo of the user valid: starts on the newest, follows new captures, drops deleted ones. */
@@ -22,6 +23,7 @@ export function usePerson(value: string | undefined, onChange: (id: string | und
 export function PersonRow({ value, onChange, bleed = 0 }: { value?: string; onChange: (id: string | undefined) => void; bleed?: number }) {
   const t = useTheme();
   const photos = usePerson(value, onChange);
+  const making = useStudioMaking();
   const w = 64;
   return (
     <View style={{ gap: space.s }}>
@@ -45,6 +47,11 @@ export function PersonRow({ value, onChange, bleed = 0 }: { value?: string; onCh
               accessibilityRole="button" accessibilityLabel={p.sourceAssetId ? "Your AI studio photo" : "Your photo"} accessibilityState={{ selected: on }}>
               <View style={{ borderRadius: 17, padding: 2, borderWidth: 1.5, borderColor: on ? t.text : 'transparent' }}>
                 <PersonImage assetId={p.id} fit="cover" style={{ width: w - 7, height: w * 1.33 - 7, borderRadius: 12 }} />
+                {making.has(p.id) && (
+                  <View accessibilityLabel="Making your studio photo" style={[StyleSheet.absoluteFill, { margin: 3.5, borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }]}>
+                    <Skeleton delay={0} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(239,232,220,0.55)' }]} />
+                    <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}><Spinner size={12} color="#1C1B17" width={1.5} /></View>
+                  </View>)}
                 {p.sourceAssetId && (
                   <View style={{ position: 'absolute', right: 5, bottom: 5, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}>
                     <Icon name="sparkles" size={10} color="#1C1B17" />

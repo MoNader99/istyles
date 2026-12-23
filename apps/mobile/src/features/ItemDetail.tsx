@@ -65,7 +65,7 @@ export function ItemDetailView({ id, embedded, paneWidth, onDeleted }: { id: str
               <TextTabs inset={false} value={view} onChange={setView} items={[{ value: 'catalog', label: 'Catalogue' }, { value: 'original', label: 'Your photo' }]} />
             </View>}
           </Animated.View>
-          {d.status === 'PROCESSING' && <Banner icon="hourglass">Preparing the catalogue image. This takes a few seconds.</Banner>}
+          {d.status === 'PROCESSING' && <Banner icon="hourglass">Making a clean product photo of this piece on your home PC. It takes under a minute.</Banner>}
           {d.aiLabels?.isMock && <Banner icon="testtube.2" tone="warn">Test build: the details below were guessed by simple rules, not real AI. Please check them.</Banner>}
 
           <Animated.View entering={FadeInDown.delay(60).duration(420).easing(ease).withInitialValues(rise)} style={{ gap: 8 }}>

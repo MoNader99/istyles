@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, TextInput, View } from 'react-native';
+import { Alert, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeOut, LinearTransition } from 'react-native-reanimated';
 import { profile } from '../../../core/services';
-import { Btn, Err, Icon, ListRow, PersonImage, Pressy, Screen, Section, Skeleton, Txt, capWidth, gutterFor, haptic, useMeasuredWidth } from '../../../ui/kit';
+import { useStudioMaking } from '../../../features/studio-pending';
+import { Btn, Err, Icon, ListRow, PersonImage, Pressy, Screen, Section, Skeleton, Spinner, Txt, capWidth, gutterFor, haptic, useMeasuredWidth } from '../../../ui/kit';
 import { fonts, space, type, useTheme } from '../../../ui/theme';
 
 const FIELDS = [['heightCm', 'Height', 'cm'], ['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['inseamCm', 'Inseam', 'cm'], ['shoulderCm', 'Shoulders', 'cm']] as const;
@@ -16,6 +17,7 @@ export default function Body() {
   const m = useMeasuredWidth();
   const me = useQuery({ queryKey: ['me'], queryFn: profile.me });
   const photos = useQuery({ queryKey: ['bodyPhotos'], queryFn: profile.bodyPhotos });
+  const making = useStudioMaking();
   const [vals, setVals] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<string>();
@@ -57,6 +59,14 @@ export default function Body() {
           {photos.data?.map((p) => (
             <Animated.View key={p.id} exiting={FadeOut.duration(200)} layout={LinearTransition.duration(240)} style={{ width: w, height: w * 1.4, opacity: deleting === p.id ? 0.4 : 1 }}>
               <PersonImage assetId={p.id} fit="cover" style={{ width: w, height: w * 1.4, borderRadius: 16 }} />
+              {making.has(p.id) && (
+                <View accessibilityLabel="Making your studio photo" style={[StyleSheet.absoluteFill, { borderRadius: 16, overflow: 'hidden' }]}>
+                  <Skeleton delay={0} style={[StyleSheet.absoluteFill, { borderRadius: 16, backgroundColor: 'rgba(239,232,220,0.55)' }]} />
+                  <View style={{ position: 'absolute', left: 6, right: 6, bottom: 6, flexDirection: 'row', gap: 6, alignItems: 'center', paddingVertical: 5, paddingHorizontal: 8, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.94)' }}>
+                    <Spinner size={11} color="#1C1B17" width={1.5} />
+                    <Txt v="caption" color="#1C1B17" numberOfLines={1} style={{ flexShrink: 1 }}>Making studio photo</Txt>
+                  </View>
+                </View>)}
               {p.sourceAssetId && (
                 <View accessibilityLabel="AI-generated studio photo" style={{ position: 'absolute', left: 6, bottom: 6, flexDirection: 'row', gap: 4, alignItems: 'center', paddingVertical: 4, paddingHorizontal: 8, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.94)' }}>
                   <Icon name="sparkles" size={10} color="#1C1B17" />

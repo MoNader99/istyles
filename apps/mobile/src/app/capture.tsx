@@ -8,7 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { captureResult } from '../core/capture-result';
 import { pickFromGallery } from '../core/picker';
-import { profile, waitForJob, type Picked } from '../core/services';
+import { profile, type Picked } from '../core/services';
+import { studioPending } from '../features/studio-pending';
 import { Btn, Display, Err, Icon, IconBtn, PersonImage, Pressy, Spinner, Txt, haptic, ease, rise, type SymbolName } from '../ui/kit';
 import { STUDIO, space, useTheme } from '../ui/theme';
 
@@ -110,7 +111,7 @@ export default function Capture() {
     try {
       const a = await profile.uploadBodyPhoto(p, 'tryon');
       await qc.invalidateQueries({ queryKey: ['bodyPhotos'] });
-      if (a.studioJobId) void makeStudio(a.studioJobId);
+      if (a.studioJobId) void makeStudio(a.id, a.studioJobId);
       let r: { available: boolean; issues: string[]; advice: string[] } = { available: false, issues: [], advice: [] };
       try { r = await profile.checkPhoto(a.id); } catch { /* not consented yet, or checker offline */ }
       setCheck({ state: 'done', available: r.available, issues: r.issues, advice: r.advice, assetId: a.id });
@@ -119,16 +120,12 @@ export default function Capture() {
   };
 
   /** The server turns the upload into a studio photo (~20-40 s). If none passes its checks, the upload itself is the photo. */
-  const makeStudio = async (jobId: string) => {
+  const makeStudio = async (uploadId: string, jobId: string) => {
     studioJob.current = jobId; setStudio({ state: 'making' });
-    try {
-      const j = await waitForJob(jobId, { intervalMs: 1500, deadlineMs: 240_000 });
-      const id = j.status === 'SUCCEEDED' ? (j.result?.studioAssetId as string | null | undefined) : undefined;
-      await qc.invalidateQueries({ queryKey: ['bodyPhotos'] });
-      if (!live.current || studioJob.current !== jobId) return;
-      if (id) { setStudio({ state: 'done', studioId: id }); setCheck((c) => ({ ...c, assetId: id })); haptic.success(); }
-      else setStudio({ state: 'failed' });
-    } catch { if (live.current && studioJob.current === jobId) setStudio({ state: 'failed' }); }
+    const id = await studioPending.start(qc, uploadId, jobId);   // keeps going (and shows in the photo lists) if this screen closes
+    if (!live.current || studioJob.current !== jobId) return;
+    if (id) { setStudio({ state: 'done', studioId: id }); setCheck((c) => ({ ...c, assetId: id })); haptic.success(); }
+    else setStudio({ state: 'failed' });
   };
 
   const shoot = async () => {

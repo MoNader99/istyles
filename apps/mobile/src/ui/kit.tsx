@@ -391,7 +391,7 @@ export const ItemTile = ({ item, width, onPress, selected, index = 0, testID, sh
           {processing && <View style={[StyleSheet.absoluteFill, { borderRadius: radius.l, overflow: 'hidden' }]}>
             <Skeleton delay={0} style={[StyleSheet.absoluteFill, { borderRadius: radius.l, backgroundColor: 'rgba(239,232,220,0.55)' }]} />
             <View style={{ position: 'absolute', left: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5, paddingHorizontal: 9, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.92)' }}>
-              <Spinner size={11} color="#1C1B17" width={1.5} /><Txt v="caption" color="#1C1B17">Preparing</Txt>
+              <Spinner size={11} color="#1C1B17" width={1.5} /><Txt v="caption" color="#1C1B17" numberOfLines={1} style={{ flexShrink: 1 }}>Making product photo</Txt>
             </View>
           </View>}
           {item.isFavorite && <View style={{ position: 'absolute', top: 10, right: 10 }}><Icon name="heart.fill" size={15} color="#9A6B5E" /></View>}
