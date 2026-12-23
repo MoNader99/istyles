@@ -400,7 +400,7 @@ export const ItemTile = ({ item, width, onPress, selected, index = 0, testID, sh
           </View>}
         </View>
         {showMeta && <View style={{ gap: 3, paddingHorizontal: 2 }}>
-          <Overline numberOfLines={1}>{item.status === 'FAILED' ? 'Could not process' : [item.brand, item.category?.name].filter(Boolean).join(' · ') || 'Uncategorised'}</Overline>
+          <Overline numberOfLines={1}>{[item.brand, item.category?.name].filter(Boolean).join(' · ') || 'Uncategorised'}</Overline>
           <Txt v="subhead" numberOfLines={1}>{item.name}</Txt>
         </View>}
       </Pressy>

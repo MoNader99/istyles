@@ -59,6 +59,8 @@ export const wardrobe = {
   update: (id: string, b: Partial<{ name: string; brand: string | null; categorySlug: string | null; colors: string[]; pattern: string | null }>) =>
     api<WardrobeItem>(`/wardrobe/items/${id}`, { method: 'PATCH', body: b }),
   remove: (id: string) => api<void>(`/wardrobe/items/${id}`, { method: 'DELETE' }),
+  /** Process a piece that failed again: only when the user asks for it. */
+  retry: (id: string) => api<{ jobId: string }>(`/wardrobe/items/${id}/retry`, { method: 'POST' }),
   favorite: (id: string, on: boolean) => api(`/wardrobe/items/${id}/favorite`, { method: on ? 'PUT' : 'DELETE' }),
   importPreview: (url: string) => api<ImportPreview>('/wardrobe/import', { body: { url }, timeoutMs: 30_000 }),
   importConfirm: (sourceUrlId: string, b: { imageUrl: string; variantId?: string; name?: string }) =>

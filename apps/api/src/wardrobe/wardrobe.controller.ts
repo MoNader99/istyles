@@ -58,6 +58,13 @@ export class WardrobeController {
     await this.w.remove(u.id, id);
   }
 
+  /** Try a failed piece again (the user's choice from the piece's page). */
+  @Post('items/:id/retry')
+  @HttpCode(200)
+  retry(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.w.retry(u.id, id);
+  }
+
   @Put('items/:id/favorite')
   fav(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.w.setFavorite(u.id, id, true);

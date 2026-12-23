@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { wardrobe } from '../core/services';
-import { AuthImage, Banner, Btn, Chip, ChipRow, Display, Err, Field, Hairline, IconBtn, Overline, Screen, Skeleton, TextTabs, Txt, capWidth, haptic, useMeasuredWidth, ease, rise } from '../ui/kit';
+import { AuthImage, Banner, Btn, Chip, ChipRow, Display, Err, Field, Hairline, Icon, IconBtn, Overline, Screen, Skeleton, TextTabs, Txt, capWidth, haptic, useMeasuredWidth, ease, rise } from '../ui/kit';
 import { radius, space, tileFor, useTheme } from '../ui/theme';
 
 const SWATCH: Record<string, string> = {
@@ -65,6 +65,22 @@ export function ItemDetailView({ id, embedded, paneWidth, onDeleted }: { id: str
               <TextTabs inset={false} value={view} onChange={setView} items={[{ value: 'catalog', label: 'Catalogue' }, { value: 'original', label: 'Your photo' }]} />
             </View>}
           </Animated.View>
+          {d.status === 'FAILED' && (
+            <Animated.View entering={FadeInDown.duration(380).easing(ease).withInitialValues(rise)}
+              style={{ gap: space.m, padding: space.l, borderRadius: radius.m, backgroundColor: t.cardAlt, borderCurve: 'continuous' }}>
+              <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+                <Icon name="exclamationmark.triangle" size={17} color={t.warn} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Txt v="headline">We couldn’t make the product photo</Txt>
+                  <Txt v="footnote" color={t.text2}>The home PC was busy or offline. Your photo is kept; you can try again now or leave it as it is.</Txt>
+                </View>
+              </View>
+              <View style={{ flexDirection: 'row', gap: space.s }}>
+                <Btn kind="secondary" size="m" title="Leave it" onPress={() => { haptic.select(); if (embedded) return; router.back(); }} style={{ flex: 1 }} testID="item-retry-no" />
+                <Btn size="m" icon="arrow.clockwise" title="Try again" busy={busy} busyTitle="Starting…" testID="item-retry"
+                  onPress={() => run(async () => { await wardrobe.retry(id); })} style={{ flex: 1.3 }} />
+              </View>
+            </Animated.View>)}
           {d.status === 'PROCESSING' && <Banner icon="hourglass">Making a clean product photo of this piece on your home PC. It takes under a minute.</Banner>}
           {d.aiLabels?.isMock && <Banner icon="testtube.2" tone="warn">Test build: the details below were guessed by simple rules, not real AI. Please check them.</Banner>}
 

@@ -59,6 +59,18 @@ export class WardrobeService implements OnModuleInit {
     return { item, jobId: job.id };
   }
 
+  /** Try a piece whose processing failed again, when the user asks for it (never automatically). */
+  async retry(userId: string, id: string) {
+    const item = await this.db.wardrobeItem.findFirst({ where: { id, userId } });
+    if (!item) throw new NotFoundException('Item not found');
+    if (item.status !== 'FAILED') throw new BadRequestException('Only a piece that failed can be tried again');
+    const { job } = await this.jobs.enqueue({
+      userId, type: 'GARMENT_PROCESS', payload: { itemId: item.id }, idempotencyKey: `garment:${item.id}:retry:${Date.now()}`, credit: 'GARMENT_JOB',
+      within: async (tx) => { await tx.wardrobeItem.update({ where: { id: item.id }, data: { status: 'PROCESSING' } }); },
+    });
+    return { jobId: job.id };
+  }
+
   /** Job handler. Idempotent: re-running overwrites AI labels and the processed asset. */
   async processGarment(userId: string, itemId: string, signal: AbortSignal) {
     const item = await this.db.wardrobeItem.findFirst({ where: { id: itemId, userId } });
