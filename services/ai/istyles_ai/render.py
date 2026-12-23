@@ -310,12 +310,13 @@ _FASHN_CATS = {"tops", "bottoms", "one-pieces"}
 @router.post("/eval/fashn")
 async def eval_fashn(request: Request, person: UploadFile = File(...), garments: list[UploadFile] = File(...),
                      categories: str = Form(...), photo_type: str = Form("flat-lay"), steps: int = Form(30),
-                     seed: int = Form(42), cfg_steps: int = Form(6), cache: int = Form(2), sage: bool = Form(True),
+                     seed: int = Form(42), cfg_steps: int = Form(6), cache: int = Form(2), sage: bool = Form(False),
                      compile: bool = Form(True)):
     """EVALUATION ONLY (this machine): FASHN VTON 1.5 on the PC, garments applied one after another.
     Not used by the app: its human parser is licensed for research/evaluation only. Returns the raw output.
     Speed defaults measured on the RTX 3060 (2026-12-23), same images on 3 outfits: 20 steps, guidance on the first 6,
-    step caching every 2nd late step, torch.compile + SageAttention -> 11 s per garment (was 42 s). cfg_steps=-1,
+    step caching every 2nd late step, torch.compile -> 15 s per garment (was 42 s). SageAttention (sage=true, 11 s) is
+    off: alone it once turned a closed polo into an open shirt, and garments must not change. cfg_steps=-1,
     cache=0, sage=false, compile=false give FASHN's original sampler. The first compiled run takes ~4 minutes."""
     _client_local(request)
     cats = [c.strip() for c in categories.split(",")]
