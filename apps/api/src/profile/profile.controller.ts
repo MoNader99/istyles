@@ -20,6 +20,9 @@ const ProfileUpdate = z.object({
   displayName: z.string().trim().max(80).nullable().optional(),
   bodySetupMode: z.enum(['NOT_SET', 'SKIPPED', 'MANUAL_MEASUREMENTS', 'MEASUREMENT_PHOTOS', 'TRYON_PHOTOS_ONLY']).optional(),
   unitSystem: z.enum(['metric', 'imperial']).optional(),
+  /** Try-on dress rules the user confirms (suggested from their photo in profile.styleHints). */
+  baseLayer: z.enum(['boxers', 'bra_briefs']).nullable().optional(),
+  hijab: z.boolean().nullable().optional(),
 }).strict();
 
 const tag = z.string().trim().min(1).max(40);

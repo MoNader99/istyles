@@ -29,8 +29,10 @@ export interface OutfitSuggestion {
 }
 export interface TryOnInput {
   person: Buffer;
-  garments: { data: Buffer; category?: string; name?: string; colors?: string[] }[];
+  garments: { data: Buffer; category?: string; name?: string; colors?: string[]; details?: string }[];
   measurements?: Record<string, number>;
+  /** Dress rules from the profile (services/ai modesty.py): base layer kept, hijab covering. */
+  rules?: { baseLayer: '' | 'boxers' | 'bra_briefs'; hijab: boolean };
 }
 export interface ProviderMeta {
   name: string;

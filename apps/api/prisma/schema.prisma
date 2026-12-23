@@ -72,6 +72,9 @@ model Profile {
   displayName   String?       @db.VarChar(80)
   bodySetupMode BodySetupMode @default(NOT_SET)
   unitSystem    String        @default("metric") @db.VarChar(16)
+  baseLayer     String?       @db.VarChar(16) // try-on base layer the user confirmed: boxers | bra_briefs
+  hijab         Boolean? // try-on dress rule the user confirmed (null = not chosen yet)
+  styleHints    Json? // suggested from the user's own photo by the local AI: {hijab, baseLayer, assetId, at}
   updatedAt     DateTime      @updatedAt
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

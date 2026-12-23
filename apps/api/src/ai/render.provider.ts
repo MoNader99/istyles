@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import { LocalAiProvider } from './local.provider.js';
 import type { ProviderMeta, TryOnInput } from './provider.js';
 import { env } from '../config/env.js';
+import { PermanentJobError } from '../jobs/jobs.service.js';
 
 type Slot = 'base' | 'mid' | 'outer' | 'bottom' | 'full' | 'shoes' | 'accessory';
 type Garment = TryOnInput['garments'][number];
@@ -34,7 +35,8 @@ export function outfitSpec(garments: Garment[]) {
   return order.map(({ g }) => {
     const slot = slotFor(g, tops);
     if (slot === 'base' || slot === 'mid') tops++;
-    return { g, item: { name: g.name?.trim() || g.category || 'garment', slot, color: g.colors?.[0] ?? '' } };
+    const details = (g.details ?? '').trim().slice(0, 140);
+    return { g, item: { name: g.name?.trim() || g.category || 'garment', slot, color: g.colors?.[0] ?? '', ...(details && { details }) } };
   });
 }
 
@@ -64,7 +66,14 @@ export class RenderTryOnProvider extends LocalAiProvider {
     fd.append('format', 'json');
     fd.append('image_format', 'webp'); // smallest at equal quality; the sanitizer keeps it WebP
     fd.append('max_side', '1536');
+    fd.append('rules', JSON.stringify({ base_layer: input.rules?.baseLayer ?? '', hijab: input.rules?.hijab ?? false }));
     const r = await fetch(`${env().LOCAL_AI_URL}/render/tryon`, { method: 'POST', body: fd, signal });
+    if (r.status === 422) {
+      // the renderer refuses a result that breaks the dress rules (never shown): final, not worth a retry
+      const d = ((await r.json().catch(() => ({}))) as { detail?: { blocked?: string; message?: string } | string }).detail;
+      if (d && typeof d === 'object' && d.blocked) throw new PermanentJobError(d.message ?? "This outfit can't be shown on your photo.");
+      throw new PermanentJobError(`outfit render refused: ${typeof d === 'string' ? d.slice(0, 200) : 'invalid input'}`);
+    }
     if (!r.ok) throw new Error(`outfit render failed: ${r.status} ${(await r.text()).slice(0, 200)}`);
     const j = (await r.json()) as { images?: { image_b64?: string; png_b64?: string }[] };
     const imgs = (j.images ?? []).map((x) => x.image_b64 ?? x.png_b64).filter((x): x is string => !!x).map((b) => Buffer.from(b, 'base64'));

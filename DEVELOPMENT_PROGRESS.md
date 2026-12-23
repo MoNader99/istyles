@@ -108,3 +108,19 @@
   facial hair. After the fix: woman 0 beards, founder keeps his beard, both pass. AI tests 79 passed, 1 skipped.
 - `STUDIO_MODEL_ON_UPLOAD=off` in apps/api/.env until the founder re-enables it. Yasmine's bearded studio photos were
   hidden by the mobile session; her originals are her try-on photos again.
+
+## 2026-12-23 — Try-on dress rules; studio retry fix
+- Dress rules (founder's spec): underwear always stays on (boxers / bra and briefs) unless a listed piece covers it;
+  stripping is never done. Hijab: never hair or a revealing look; a revealing piece gets a matching layering top
+  (high neck, long sleeves) and/or opaque leggings, as in the founder's reference, not a catsuit.
+  - AI: `modesty.py` (classification, layering colours, local style hints, result check), outfit_prompt + render
+    (rules field, FLUX for layering, check + one forced-cover retry, 422 when still failing), `/render/style-hints`.
+  - API: Profile `baseLayer`, `hijab`, `styleHints` (migration `20261223210000_dress_rules`, additive; backup
+    `.local/backups/dev-before-dress-rules.dump`); suggestions after a consented try-on upload; rules + piece details
+    sent with each try-on; 422 → final job failure with the message.
+  - Not yet: a real render on a revealing garment with hijab rules (needs a garment image); the mobile profile
+    toggles (contract sent to the mobile session).
+- Studio retry: `/v1/poses/studio` deduped forever on `studio:<asset>`. Now only while queued/running; each attempt
+  gets a new FLUX seed (`/render/poses` `seed`). Yasmine's be52420d: attempt 2 rejected on pose (feet cut,
+  hands at hips; identity 0.87), attempt 3 passed (17f52748, identity 0.847, checked by eye).
+- Tests: AI 99 passed, 1 skipped; API unit 19, e2e 42 (new `dress-rules.e2e-spec.ts`), tsc clean.

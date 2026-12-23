@@ -92,7 +92,14 @@ describe('studio model photo on upload', () => {
     expect(job.status).toBe('SUCCEEDED');
     expect(job.result).toMatchObject({ studioAssetId: null, originalAssetId: up.id, rejected: ['hands_in_pockets', 'front_relaxed'] });
     expect((await tryonPhotos(a.token)).map((x) => x.id)).toEqual([up.id]);
+    // a retry after a finished job is a new attempt with another seed (a finished job is never reused)
     const again = (await t.http().post('/v1/poses/studio').set(auth(a.token)).send({ personAssetId: up.id }).expect(201)).body;
-    expect(again).toEqual({ jobId: up.studioJobId, deduplicated: true });
+    expect(again.deduplicated).toBe(false);
+    expect(again.jobId).not.toBe(up.studioJobId);
+    const twice = (await t.http().post('/v1/poses/studio').set(auth(a.token)).send({ personAssetId: up.id }).expect(201)).body;
+    expect(twice).toEqual({ jobId: again.jobId, deduplicated: true });                  // while it is queued: the same
+    const n = seen.length;
+    await jobs.tick();
+    expect(seen.slice(n).map((x) => /name="seed"\r\n\r\n(\d+)/.exec(x)?.[1])).toEqual(['8', '8']);   // attempt 1
   });
 });

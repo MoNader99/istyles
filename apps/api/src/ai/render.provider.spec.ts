@@ -59,6 +59,39 @@ describe('RenderTryOnProvider', () => {
       resetEnvForTests();
     }
   });
+  it('sends the dress rules and piece details; a dress-rule refusal (422) is a final failure with the reason', async () => {
+    let body = ''; let status = 422;
+    const fake = createServer((req, res) => {
+      const c: Buffer[] = []; req.on('data', (x: Buffer) => c.push(x));
+      req.on('end', () => {
+        body = Buffer.concat(c).toString('latin1');
+        res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(status === 422
+          ? { detail: { blocked: 'skin bare', message: "This outfit can't be shown on your photo." } } : { detail: 'bad outfit' }));
+      });
+    });
+    await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+    const prev = process.env.LOCAL_AI_URL;
+    process.env.LOCAL_AI_URL = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`; resetEnvForTests();
+    try {
+      const png = await sharp({ create: { width: 8, height: 12, channels: 3, background: '#888' } }).png().toBuffer();
+      const input = { person: png, garments: [{ data: png, category: 'dresses', name: 'Slip dress', details: 'spaghetti straps, mini length' }],
+                      rules: { baseLayer: 'bra_briefs' as const, hijab: true } };
+      const err = await new RenderTryOnProvider().tryOn(input, AbortSignal.timeout(5000)).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).constructor.name).toBe('PermanentJobError');
+      expect((err as Error).message).toBe("This outfit can't be shown on your photo.");
+      expect(body).toContain('{"base_layer":"bra_briefs","hijab":true}');
+      expect(body).toContain('"details":"spaghetti straps, mini length"');
+      status = 422;
+      const none = await new RenderTryOnProvider().tryOn({ ...input, rules: undefined }, AbortSignal.timeout(5000)).catch(() => null);
+      expect(none).toBeNull();
+      expect(body).toContain('{"base_layer":"","hijab":false}');       // no rules: plain defaults, never missing
+    } finally {
+      fake.close();
+      if (prev === undefined) delete process.env.LOCAL_AI_URL; else process.env.LOCAL_AI_URL = prev;
+      resetEnvForTests();
+    }
+  });
   it('rejects an empty or oversized outfit before calling the renderer', async () => {
     await expect(new RenderTryOnProvider().tryOn({ person: Buffer.alloc(0), garments: [] }, AbortSignal.timeout(1000))).rejects.toThrow('1-6');
   });

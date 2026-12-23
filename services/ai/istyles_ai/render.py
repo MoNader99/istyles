@@ -180,8 +180,12 @@ async def render_raw(request: Request, images: list[UploadFile] = File(...), pro
 async def render_tryon(request: Request, person: UploadFile = File(...), garments: list[UploadFile] = File(...),
                        outfit: str = Form(...), seeds: str = Form("1,2"), steps: int = Form(4),
                        framing: str = Form("studio"), garment_side: int = Form(384), person_side: int = Form(768),
-                       image_format: str = Form("webp"), max_side: int = Form(0), format: str = Form("json")):
+                       image_format: str = Form("webp"), max_side: int = Form(0), format: str = Form("json"),
+                       rules: str = Form("")):
     """person photo + garment images + outfit spec (JSON list, same order as garments) -> outfit images.
+
+    rules: {"base_layer": ""|"boxers"|"bra_briefs", "hijab": bool} from the user's profile (modesty.py). Every result
+    is checked by the local vision model; one that breaks the rules is never returned (422 {"blocked": why}).
 
     outfit item: {"name": "cream overshirt", "slot": "base|mid|outer|bottom|shoes|accessory", "wear": "open|closed|tucked|untucked|..."}
     Reference sizes: garment_side / person_side px. Measured on the RTX 3060 (2026-12-23): 384 / 768 with a 768x1152
@@ -190,10 +194,12 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
     max_side px (0 = full 2x size). Each image carries image_b64 + mime (png_b64 too when png).
     """
     _client_local(request)
+    from . import modesty
     try:
         items = [outfit_prompt.Item.parse(x) for x in json.loads(outfit)]
+        dress = modesty.Rules.parse(rules)
     except (ValueError, TypeError, KeyError) as e:
-        raise HTTPException(422, f"invalid outfit: {e}")
+        raise HTTPException(422, f"invalid outfit or rules: {e}")
     if len(items) != len(garments) or not 1 <= len(items) <= 6:
         raise HTTPException(422, "outfit needs 1-6 items, one per garment image, in the same order")
     image_format = image_format.lower().replace("jpg", "jpeg")
@@ -204,17 +210,53 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
     pside = max(512, min(int(person_side), 1248))
     p_data = await _read_bytes(person)
     g_data = [await _read_bytes(g) for g in garments]
-    rkey = cache.key("tryon", p_data, *g_data, outfit, seeds, steps, framing, side, pside, image_format, max_side)
+    rkey = cache.key("tryon", p_data, *g_data, outfit, seeds, steps, framing, side, pside, image_format, max_side, rules)
     hit = cache.RESULTS.get(rkey)
     if hit is not None:
         res, extra = hit
         return _png_out(res, format, {**extra, "cached": True})
-    if tryon_engine() == "fashn":
-        res, extra = await _fashn_tryon(p_data, g_data, items, image_format, max_side)
-        if res is not None:
-            cache.RESULTS.put(rkey, (res, extra))
-            return _png_out(res, format, {**extra, "cached": False})
-        print(f"tryon: FASHN unavailable ({extra.get('why')}), using FLUX", flush=True)
+    g_imgs = [_decode(d) for d in g_data]
+    cover = modesty.cover_layers(items, g_imgs) if dress.hijab else {}
+
+    async def make(cover: dict):
+        # FASHN replaces the whole top area, so it cannot put a layering piece under a garment: FLUX dresses those
+        if tryon_engine() == "fashn" and not any(cover.values()):
+            res, extra = await _fashn_tryon(p_data, g_data, items, image_format, max_side)
+            if res is not None:
+                return res, extra
+            print(f"tryon: FASHN unavailable ({extra.get('why')}), using FLUX", flush=True)
+        return await _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds, image_format, max_side,
+                                 dress, cover)
+
+    res, extra = await make(cover)
+    verdict = await asyncio.to_thread(_dress_check, res, dress, items, cover)
+    if verdict.get("why") == "skin bare":
+        # a hijab user's outfit showed bare skin its garment names did not reveal: dress again with layering pieces
+        cover = modesty.cover_layers(items, g_imgs, force=True)
+        res, extra = await make(cover)
+        verdict = await asyncio.to_thread(_dress_check, res, dress, items, cover)
+    print(f"tryon rules={dress} cover={cover} check={verdict}", flush=True)
+    if verdict.get("ok") is not True:
+        raise HTTPException(422, {"blocked": verdict.get("why"), "message": "This outfit can't be shown on your photo."})
+    extra = {**extra, "rules": {"base_layer": dress.base_layer, "hijab": dress.hijab},
+             "layering": {k: v for k, v in cover.items() if v}, "dress_check": verdict}
+    cache.RESULTS.put(rkey, (res, extra))
+    return _png_out(res, format, {**extra, "cached": False})
+
+
+def _dress_check(res: dict, dress, items, cover: dict) -> dict:
+    """The first (best) image against the dress rules. When the checker is offline, only outfits that cannot break
+    a rule pass (nothing swim, underwear or see-through; for a hijab user nothing revealing)."""
+    from . import modesty
+    im = Image.open(io.BytesIO(base64.b64decode(res["images"][0]["image_b64"]))).convert("RGB")
+    v = modesty.check_result(im, dress, covered=any(cover.values()))
+    if v.get("ok") is None:
+        risky = any(modesty.nudity_risk(it) for it in items) or (dress.hijab and any(modesty.revealing(it) for it in items))
+        return {"ok": not risky, "why": "result check unavailable" if risky else None, "unchecked": True}
+    return v
+
+
+async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds, image_format, max_side, dress, cover):
     from . import person_prep
     fkey = cache.key("frame", p_data, framing)
     framed_meta = cache.FRAMES.get(fkey)
@@ -225,8 +267,7 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
             raise HTTPException(422, str(e))
         cache.FRAMES.put(fkey, framed_meta)
     framed, meta = framed_meta
-    g_imgs = [_decode(d) for d in g_data]
-    prompt = outfit_prompt.build(items, framing, feet_visible=meta["feet_visible"])
+    prompt = outfit_prompt.build(items, framing, feet_visible=meta["feet_visible"], rules=dress, cover=cover)
     refs = [_jpeg(framed, pside, 95)] + [_jpeg(g, side) for g in g_imgs]
     job = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), _seeds(seeds))
     # Diagnostics only: no images, no garment names.
@@ -235,9 +276,7 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
     res = await BROKER.run(job)
     res["images"] = await asyncio.to_thread(_finish, framed, meta, res["images"], items, g_imgs, image_format, max_side)
     print(f"tryon {job.id} identity={[{k: v for k, v in (im.get('identity') or {}).items() if k in ('restored', 'reason', 'cc')} for im in res['images']]}", flush=True)
-    extra = {"prompt": prompt, "framing": framing, "photo_quality": meta["quality"]}
-    cache.RESULTS.put(rkey, (res, extra))
-    return _png_out(res, format, {**extra, "cached": False})
+    return res, {"prompt": prompt, "framing": framing, "photo_quality": meta["quality"]}
 
 
 def _finish(framed, meta, images, items, g_imgs, image_format="png", max_side=0):
@@ -284,6 +323,16 @@ async def check_photo(request: Request, person: UploadFile = File(...)):
             "pose": {k: body_pose.get(k) for k in ("facing", "turned", "arms", "full_body")} if body_pose and body_pose.get("found") else None}
 
 
+@router.post("/render/style-hints")
+async def style_hints(request: Request, person: UploadFile = File(...)):
+    """Suggested dress rules from the user's own photo (local vision model): hijab, base layer. The user confirms
+    them in the profile; nothing is stored here."""
+    _client_local(request)
+    from . import modesty
+    img = await _read_image(person)
+    return await asyncio.to_thread(modesty.style_hints, img)
+
+
 @router.post("/render/stage")
 async def stage_photo(request: Request, person: UploadFile = File(...), image_format: str = Form("webp"),
                       max_side: int = Form(0), framing: str = Form("studio")):
@@ -324,7 +373,8 @@ async def pose_detect(request: Request, person: UploadFile = File(...)):
 
 @router.post("/render/poses")
 async def render_poses(request: Request, person: UploadFile = File(...), poses: str = Form(""),
-                       external_consent: bool = Form(False), image_format: str = Form("webp"), max_side: int = Form(1536)):
+                       external_consent: bool = Form(False), image_format: str = Form("webp"), max_side: int = Form(1536),
+                       seed: int = Form(1)):
     """Pose suggestions from the user's body photo: the same person and clothes in other poses (AI_BODY_POSES:
     Nano Banana only with external_consent from the user's consent record, else FLUX.2 klein on the PC with the
     real face restored). Each image is checked here (MediaPipe pose + SFace identity); only usable ones return."""
@@ -338,7 +388,8 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         raise HTTPException(422, "image_format must be png, jpeg or webp")
     max_side = max(512, min(int(max_side or 1536), 4096))
     p_data = await _read_bytes(person)
-    rkey = cache.key("poses", p_data, ",".join(ids), external_consent, image_format, max_side)
+    seed = max(1, min(int(seed), 1_000_000))       # a retry asks for another seed: another image, not the cached one
+    rkey = cache.key("poses", p_data, ",".join(ids), external_consent, image_format, max_side, seed)
     hit = cache.RESULTS.get(rkey)
     if hit is not None:
         return {**hit, "cached": True}
@@ -368,7 +419,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             from . import gpu
             if not gpu.available("generate"):
                 return None
-            job = Job(secrets.token_hex(8), "pose", prompt, [_jpeg(framed, 768, 95)], framed.width, framed.height, 4, [1])
+            job = Job(secrets.token_hex(8), "pose", prompt, [_jpeg(framed, 768, 95)], framed.width, framed.height, 4, [seed])
             try:
                 return base64.b64decode(BROKER.run_sync(job, 300)["images"][0]["png_b64"])
             except Exception as e:
@@ -466,8 +517,9 @@ async def _fashn_tryon(p_data: bytes, g_data: list[bytes], items: list, image_fo
         return None, {"why": "no tops, bottoms or one-pieces"}
     cfg = fashn_settings()
     imgs = [_jpeg(_decode(p_data), 1536, 95)] + [_jpeg(_decode(g_data[k]), 1024, 95) for k in order]
-    job = Job(secrets.token_hex(8), "fashn", "", imgs, steps=cfg["steps"], timeout=180 + 90 * len(order),
-              extra={"garments": [{"category": FASHN_SLOT[items[k].slot], "photo_type": "flat-lay"} for k in order],
+    cats = [{"category": FASHN_SLOT[items[k].slot], "photo_type": "flat-lay"} for k in order]
+    job = Job(secrets.token_hex(8), "fashn", "", imgs, steps=cfg["steps"], timeout=180 + 90 * len(cats),
+              extra={"garments": cats,
                      "steps": cfg["steps"], "seed": cfg["seed"], "cfg_steps": min(cfg["cfg_steps"], cfg["steps"]),
                      "accel": cfg["accel"]})
     t = time.time()
@@ -480,7 +532,7 @@ async def _fashn_tryon(p_data: bytes, g_data: list[bytes], items: list, image_fo
         out.thumbnail((max_side, max_side), Image.LANCZOS)
     b64, mime = person_prep.encode(out, image_format)
     stats = res.get("fashn") or {}
-    print(f"tryon {job.id} engine=fashn garments={len(order)} skipped={skipped} {time.time() - t:.1f}s "
+    print(f"tryon {job.id} engine=fashn garments={len(cats)} skipped={skipped} {time.time() - t:.1f}s "
           f"{json.dumps({k: stats.get(k) for k in ('total_s', 'load_s', 'passes')})}", flush=True)
     img = {"image_b64": b64, "mime": mime, "width": out.width, "height": out.height, "rank": 1,
            "seconds": stats.get("total_s"), "check": None}

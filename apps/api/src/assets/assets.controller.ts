@@ -12,6 +12,8 @@ import { env } from '../config/env.js';
 import { ConsentService } from '../consent/consent.service.js';
 import { checkGarmentPhoto, checkPersonPhoto } from './photo-check.js';
 import { PosesService } from '../poses/poses.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { suggestDressRules } from '../profile/dress-rules.js';
 
 const UPLOADABLE = ['BODY_PHOTO_MEASUREMENT', 'BODY_PHOTO_TRYON', 'GARMENT_ORIGINAL'] as const;
 type Uploadable = (typeof UPLOADABLE)[number];
@@ -21,7 +23,7 @@ type Uploadable = (typeof UPLOADABLE)[number];
 @Controller('assets')
 export class AssetsController {
   constructor(private readonly assets: AssetsService, private readonly events: SecurityEvents, private readonly consent: ConsentService,
-              private readonly poses: PosesService) {}
+              private readonly poses: PosesService, private readonly db: PrismaService) {}
 
   @Post()
   @ApiConsumes('multipart/form-data')
@@ -32,6 +34,9 @@ export class AssetsController {
     const a = await this.assets.ingestUpload(u.id, kind as Uploadable, file.buffer);
     // a try-on upload is turned into a studio photo on its own (studioJobId null = not started: no consent or quota)
     const studioJobId = a.kind === 'BODY_PHOTO_TRYON' && !a.sourceAssetId ? await this.poses.studioAfterUpload(u.id, a.id) : undefined;
+    // dress rules suggested from the photo (local AI, in the background; the user confirms them in the profile)
+    if (a.kind === 'BODY_PHOTO_TRYON' && env().DRESS_HINTS_ON_UPLOAD === 'on' && (await this.consent.has(u.id, 'BODY_PHOTO_PROCESSING_LOCAL')))
+      void suggestDressRules(this.db, u.id, file.buffer, a.id);
     return { id: a.id, kind: a.kind, mimeType: a.mimeType, width: a.width, height: a.height, sizeBytes: a.sizeBytes,
              ...(studioJobId !== undefined ? { studioJobId } : {}) };
   }

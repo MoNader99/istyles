@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundEx
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AssetsService } from '../assets/assets.service.js';
 import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
+import { dressRules } from '../profile/dress-rules.js';
 import { ConsentService } from '../consent/consent.service.js';
 import { TRYON_PROVIDER, FIT_DISCLAIMER, MOCK_DISCLAIMER, type AiProvider } from '../ai/provider.js';
 import { decryptJson } from '../common/crypto.js';
@@ -68,15 +69,18 @@ export class TryOnService implements OnModuleInit {
     const garments = await Promise.all(items.map(async (i) => {
       const id = i.processedAssetId ?? i.originalAssetId;
       if (!id) throw new PermanentJobError('garment image missing');
-      return { data: (await this.assets.readOwned(userId, id)).data, category: i.category?.slug, name: i.name, colors: i.colors };
+      const labels = (i.aiLabels ?? {}) as { attributes?: { details?: unknown } };
+      const details = typeof labels.attributes?.details === 'string' ? labels.attributes.details : undefined;
+      return { data: (await this.assets.readOwned(userId, id)).data, category: i.category?.slug, name: i.name, colors: i.colors, details };
     }));
+    const rules = await dressRules(this.db, userId);
     let measurements: Record<string, number> | undefined;
     if (req.useMeasurements) {
       const m = await this.db.bodyMeasurement.findFirst({ where: { userId, isCurrent: true } });
       measurements = m ? decryptJson<Record<string, number>>(m.payloadEnc) : undefined;
     }
     const t0 = Date.now();
-    const images = await this.ai.tryOn({ person: person.data, garments, measurements }, signal);
+    const images = await this.ai.tryOn({ person: person.data, garments, measurements, rules }, signal);
     const isMock = this.ai.meta.isMock;
     const results = [];
     for (const img of images.slice(0, 3)) {

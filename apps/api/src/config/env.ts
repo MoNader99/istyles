@@ -18,6 +18,8 @@ const schema = z.object({
   LOCAL_AI_URL: z.string().url().default('http://127.0.0.1:8100'),
   /** Turn each try-on upload into an AI studio photo (poses.ts). 'off' keeps uploads as they are. */
   STUDIO_MODEL_ON_UPLOAD: z.enum(['on', 'off']).default('on'),
+  /** Suggest try-on dress rules from each try-on upload (local AI; profile.styleHints). */
+  DRESS_HINTS_ON_UPLOAD: z.enum(['on', 'off']).default('on'),
   ANTHROPIC_API_KEY: z.string().optional().default(''),
   JOB_CONCURRENCY: z.coerce.number().int().min(0).max(8).default(1),
   JOB_DEFAULT_TIMEOUT_SEC: z.coerce.number().int().min(5).max(900).default(120),

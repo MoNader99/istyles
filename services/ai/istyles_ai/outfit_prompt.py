@@ -54,12 +54,28 @@ def _desc(it: Item, img: int) -> str:
     return (f"the {name} from image {img}" + (f" ({it.details})" if it.details else "") + (f", {w}" if w else ""))
 
 
-def build(items: list[Item], framing: str = "studio", feet_visible: bool = True) -> str:
+def build(items: list[Item], framing: str = "studio", feet_visible: bool = True, rules=None,
+          cover: dict | None = None) -> str:
+    """rules: modesty.Rules (dress rules); cover: {"top": colour, "legs": colour} modest layering pieces (hijab)."""
+    from . import modesty
+    rules = rules or modesty.Rules()
+    cover = cover or {}
     idx = {id(it): k + 2 for k, it in enumerate(items)}
     tops = sorted([it for it in items if it.slot in LAYER_ORDER], key=lambda it: LAYER_ORDER[it.slot])
-    lines = []
+    lines, layers = [], []
+    if cover.get("top"):
+        layers.append(f"a fitted {cover['top']} high-neck long-sleeve layering top")
+        lines.append(f"- Innermost layer, worn directly on the skin: a fitted {cover['top']} layering top of smooth matte "
+                     "jersey with a high neck and long sleeves to the wrists, like a turtleneck shrug. It shows at the "
+                     "neck, shoulders and arms wherever the outfit leaves them open, in a clean tone-matched look.")
+    if cover.get("legs"):
+        layers.append(f"{cover['legs']} opaque leggings")
+        lines.append(f"- Under the skirt, dress or shorts: {cover['legs']} opaque leggings to the ankles, so the legs "
+                     f"show as {cover['legs']} fabric wherever the outfit leaves them open.")
     for n, it in enumerate(tops):
-        if n == 0:
+        if n == 0 and cover.get("top"):
+            where = "Worn over the layering top"
+        elif n == 0:
             where = "Innermost layer, worn directly on the skin with nothing underneath it (no t-shirt below)"
         else:
             under = tops[n - 1].name
@@ -95,11 +111,18 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True)
         lines.append("- Bottoms: keep exactly the same trousers or skirt as in image 1, unchanged.")
     if not shoes and feet_visible:
         keep.append("shoes")
+    if not cover.get("top"):
+        sheer = [it for it in items if modesty.see_through(it)]
+        if sheer:     # the base layer is never removed: under see-through fabric it stays on, in a matching tone
+            under = modesty.BASE_LAYERS.get(rules.base_layer) or "plain underwear"
+            lines.append(f"- Under the {' and '.join(it.name for it in sheer)}: {under} in a matching tone stays on.")
     colours = [f"the {it.name} is {it.color}" for it in items if it.color]
-    listed = ", ".join(it.name for it in items) + (f", and their own {' and '.join(keep)} from image 1" if keep else "")
+    listed = ("".join(f"{x}, " for x in layers) + ", ".join(it.name for it in items)
+              + (f", and their own {' and '.join(keep)} from image 1" if keep else ""))
+    head = ("the same head covering worn exactly as in image 1, over all of the hair" if rules.hijab else "hair")
     return (
         "Edit image 1. Change only the clothes of the person in image 1. Everything else must stay exactly as in image 1: "
-        "the same person with the identical face, eyes, nose, mouth, hair, skin tone and expression, the same "
+        f"the same person with the identical face, eyes, nose, mouth, {head}, skin tone and expression, the same "
         "body shape, build, height and proportions, the same pose, arms, hands and framing, the same background "
         "and lighting.\n"
         "Remove " + (f"the clothes the person wears in image 1 except their {' and '.join(keep)}" if keep

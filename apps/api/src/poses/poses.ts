@@ -23,6 +23,19 @@ const Req = z.object({
 type Req = z.infer<typeof Req>;
 const StudioReq = z.object({ personAssetId: z.string().uuid() }).strict();
 
+interface AiRejected { id?: string; why?: string; check?: { pose_ok?: boolean; identity?: { same?: boolean | null }; facial_hair?: { ok?: boolean | null } } }
+
+/** Why the AI service rejected a pose, in the words a retake tip needs: pose, identity (face), facial_hair, or no_model. */
+function whyRejected(x?: AiRejected): string {
+  if (!x?.check) return x?.why ? 'no_model' : 'unknown';
+  const why = [
+    x.check.pose_ok === false && 'pose',
+    x.check.identity?.same !== true && 'identity',
+    x.check.facial_hair && x.check.facial_hair.ok !== true && 'facial_hair',
+  ].filter(Boolean);
+  return why.length ? why.join(',') : 'unknown';
+}
+
 interface AiPose { id: string; label: string; image_b64?: string; provider?: string; model?: string; check?: { identity?: { score?: number } } }
 
 /** The studio look, in order of preference (the first one that passes the checks is used). */
@@ -59,9 +72,17 @@ export class PosesService implements OnModuleInit {
     if (!(await this.consent.has(userId, 'BODY_PHOTO_PROCESSING_LOCAL')))
       throw new ForbiddenException({ message: 'Consent required before processing body photos', consentType: 'BODY_PHOTO_PROCESSING_LOCAL' });
     const external = await this.consent.has(userId, 'BODY_PHOTO_EXTERNAL_AI');
+    // one job at a time per photo; a finished one is not reused: a retry is a new attempt with another seed
+    const mine = await this.db.aiJob.findMany({
+      where: { userId, type: 'STUDIO_MODEL', payload: { path: ['personAssetId'], equals: personAssetId } },
+      select: { id: true, status: true }, orderBy: { createdAt: 'desc' },
+    });
+    const active = mine.find((j) => j.status === 'QUEUED' || j.status === 'RUNNING');
+    if (active) return { jobId: active.id, deduplicated: true };
+    const attempt = mine.length;
     const { job, created } = await this.jobs.enqueue({
-      userId, type: 'STUDIO_MODEL', payload: { personAssetId, external } as Prisma.InputJsonValue,
-      idempotencyKey: `studio:${personAssetId}`, credit: 'AI_REQUEST', timeoutSec: 600, maxAttempts: 1,
+      userId, type: 'STUDIO_MODEL', payload: { personAssetId, external, attempt } as Prisma.InputJsonValue,
+      idempotencyKey: `studio:${personAssetId}:${attempt}`, credit: 'AI_REQUEST', timeoutSec: 600, maxAttempts: 1,
     });
     return { jobId: job.id, deduplicated: !created };
   }
@@ -76,13 +97,14 @@ export class PosesService implements OnModuleInit {
     }
   }
 
-  private async runStudio(userId: string, p: { personAssetId: string; external: boolean }, signal: AbortSignal) {
+  private async runStudio(userId: string, p: { personAssetId: string; external: boolean; attempt?: number }, signal: AbortSignal) {
     const person = await this.assets.readOwned(userId, p.personAssetId).catch(() => { throw new PermanentJobError('photo deleted'); });
     if (person.asset.kind !== 'BODY_PHOTO_TRYON') throw new PermanentJobError('photo is no longer a try-on photo');
     const t0 = Date.now();
     // one pose at a time, in order of preference: the fallback costs GPU time only when the first one fails its checks
     let best: AiPose | undefined;
     const rejected: string[] = [];
+    const reasons: { pose: string; reason: string }[] = [];
     for (const pid of STUDIO_POSES) {
       const fd = new FormData();
       fd.append('person', new Blob([new Uint8Array(person.data)]), 'person.jpg');
@@ -90,16 +112,18 @@ export class PosesService implements OnModuleInit {
       fd.append('external_consent', p.external ? 'true' : 'false');
       fd.append('image_format', 'png');
       fd.append('max_side', '1536');
+      fd.append('seed', String(1 + 7 * (p.attempt ?? 0)));
       const r = await fetch(`${env().LOCAL_AI_URL}/render/poses`, { method: 'POST', body: fd, signal: AbortSignal.any([signal, AbortSignal.timeout(AI_TIMEOUT_MS)]) });
       if (!r.ok) {
         const msg = (await r.text()).slice(0, 200);
         if (r.status === 422) throw new PermanentJobError(`studio photo: ${msg}`);
         throw new Error(`studio photo failed: ${r.status} ${msg}`);
       }
-      const j = (await r.json()) as { poses?: AiPose[]; rejected?: { id?: string }[] };
+      const j = (await r.json()) as { poses?: AiPose[]; rejected?: AiRejected[] };
       best = (j.poses ?? []).find((s) => s.id === pid && s.image_b64);
       if (best) break;
       rejected.push(pid);
+      reasons.push({ pose: pid, reason: whyRejected((j.rejected ?? []).find((x) => x.id === pid)) });
     }
     const clean = best ? await sanitizeImage(Buffer.from(best.image_b64!, 'base64'), env().MAX_UPLOAD_BYTES).catch(() => null) : null;
     await this.db.aiUsage.create({ data: { userId, operation: 'studio_model', provider: p.external ? 'local+external' : 'local',
@@ -107,7 +131,7 @@ export class PosesService implements OnModuleInit {
     if (!best || !clean) {
       return { studioAssetId: null, originalAssetId: p.personAssetId,
                reason: 'No studio photo passed the face and pose checks; your photo is used as it is.',
-               rejected } as unknown as Prisma.InputJsonValue;
+               rejected, reasons } as unknown as Prisma.InputJsonValue;
     }
     // the user may have deleted the upload while this ran: then the studio photo is not kept either
     const still = await this.db.asset.findFirst({ where: { id: p.personAssetId, userId, kind: 'BODY_PHOTO_TRYON', status: 'ACTIVE' } });
