@@ -21,7 +21,7 @@ PC_IPS = {a.strip() for a in os.environ.get("RENDER_PC_IP", "192.168.1.5,100.66.
 UPSTREAM = os.environ.get("RENDER_UPSTREAM", "http://127.0.0.1:8100")
 TOKEN_FILE = os.path.join(REPO, ".local", "render-worker.token")
 LOG = os.path.join(REPO, ".local", "pc-worker.log")
-FILES = {"worker.py", "worker.ps1", "setup2.ps1", "tailscale.ps1"}
+FILES = {"worker.py", "worker.ps1", "setup2.ps1", "tailscale.ps1", "autostart.ps1"}
 # the reviewed, pinned BiRefNet copy (MIT) for the PC: code + safetensors weights only
 BIREFNET = os.path.join(REPO, "services", "ai", "weights", "birefnet")
 BIREFNET_FILES = {"birefnet.py", "BiRefNet_config.py", "config.json", "model.safetensors", "REVISION"}
