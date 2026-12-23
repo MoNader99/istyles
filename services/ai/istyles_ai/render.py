@@ -476,6 +476,9 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
 
     t0 = time.time()
     made = await asyncio.gather(*[generate(p) for p in ids])     # all renders first: the clean-up jobs
+    if not any(m[1] for m in made):     # nothing rendered at all (PC worker offline): an outage, not "pose not possible"
+        print(f"poses {len(ids)}: no image model available, tried={[m[2].get('tried') for m in made]}", flush=True)
+        raise HTTPException(503, "The picture studio is offline right now. Try again in a few minutes.")
     results = [await asyncio.to_thread(finish, *m) for m in made]  # then never wait behind them on the PC
     print(f"poses {len(ids)} in {time.time() - t0:.1f}s: " + ", ".join(
         f"{r['id']}={'ok' if r['usable'] else 'rejected'}({r.get('provider')},{r.get('seconds')}s,"

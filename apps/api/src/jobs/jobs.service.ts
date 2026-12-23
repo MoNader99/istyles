@@ -96,8 +96,8 @@ export class JobsService implements OnApplicationBootstrap, OnApplicationShutdow
 
   private async claim(): Promise<AiJob | undefined> {
     const rows = await this.db.$queryRaw<AiJob[]>`
-      UPDATE "AiJob" SET status='RUNNING', "lockedBy"=${this.workerId}, "lockedAt"=now(), "startedAt"=now(), attempts=attempts+1
-      WHERE id = (SELECT id FROM "AiJob" WHERE status='QUEUED' AND "runAfter" <= now()
+      UPDATE "AiJob" SET status='RUNNING', "lockedBy"=${this.workerId}, "lockedAt"=(now() AT TIME ZONE 'UTC'), "startedAt"=(now() AT TIME ZONE 'UTC'), attempts=attempts+1
+      WHERE id = (SELECT id FROM "AiJob" WHERE status='QUEUED' AND "runAfter" <= (now() AT TIME ZONE 'UTC')
                   ORDER BY "createdAt" FOR UPDATE SKIP LOCKED LIMIT 1)
       RETURNING *`;
     return rows[0];
@@ -136,7 +136,7 @@ export class JobsService implements OnApplicationBootstrap, OnApplicationShutdow
   async reapStale() {
     const stale = await this.db.$queryRaw<AiJob[]>`
       SELECT * FROM "AiJob" WHERE status='RUNNING'
-      AND "startedAt" + make_interval(secs => "timeoutSec") + make_interval(secs => ${GRACE_MS / 1000}) < now()`;
+      AND "startedAt" + make_interval(secs => "timeoutSec") + make_interval(secs => ${GRACE_MS / 1000}) < (now() AT TIME ZONE 'UTC')`;
     for (const j of stale) await this.finish(j, 'TIMED_OUT', { error: 'worker lost; reaped' });
   }
 

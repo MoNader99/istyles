@@ -193,6 +193,19 @@ describe('core flows', () => {
       expect((await t.db.aiJob.findUniqueOrThrow({ where: { id: jobId } })).status).toBe('TIMED_OUT');
       expect(await t.db.creditLedger.count({ where: { jobId } })).toBe(0);
     });
+
+    it('keeps job times in UTC whatever the database time zone, so a running job is not reaped early', async () => {
+      await t.db.$executeRawUnsafe(`SET TIME ZONE 'Africa/Cairo'`);
+      const a = await newUser(t.app);
+      const { jobId } = await addItem(a.token);
+      await t.db.aiJob.update({ where: { id: jobId }, data: { status: 'RUNNING', startedAt: new Date(Date.now() - 30_000) } });
+      await jobs.reapStale();
+      expect((await t.db.aiJob.findUniqueOrThrow({ where: { id: jobId } })).status).toBe('RUNNING');
+      await t.db.aiJob.update({ where: { id: jobId }, data: { status: 'QUEUED', startedAt: null } });
+      await jobs.tick(5);
+      const done = await t.db.aiJob.findUniqueOrThrow({ where: { id: jobId } });
+      expect(Math.abs(done.startedAt!.getTime() - Date.now())).toBeLessThan(120_000);
+    });
   });
 
   describe('outfits, looks, recommendations', () => {

@@ -113,6 +113,17 @@ def test_poses_endpoint_rejects_unknown_poses():
     assert r.status_code == 422
 
 
+def test_poses_endpoint_is_an_outage_when_no_model_can_render(monkeypatch):
+    from istyles_ai import person_prep, providers
+    monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None}))
+    monkeypatch.setattr(P, "detect", lambda img: {"found": False})
+    monkeypatch.setattr(providers, "image_task", lambda *a, **k: (None, {"tried": ["local:offline"]}))
+    buf = io.BytesIO(); Image.new("RGB", (64, 64)).save(buf, "PNG")
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"poses": "walking", "seed": "987"}, files={"person": ("p.png", buf.getvalue())})
+    assert r.status_code == 503 and "offline" in r.text
+
+
 @pytest.mark.skipif(not P.available(), reason="pose model not downloaded")
 def test_real_model_finds_no_body_on_blank_image():
     assert P.detect(Image.new("RGB", (400, 800), (240, 240, 240)))["issues"] == ["no_body"]
