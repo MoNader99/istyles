@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
-import { pickFromGallery, takePhoto } from '../core/picker';
+import { captureResult } from '../core/capture-result';
+import { pickFromGallery } from '../core/picker';
 import { wardrobe, type Picked } from '../core/services';
 import { Btn, Chip, ChipRow, Display, Err, Field, Icon, IconBtn, Overline, Pressy, Txt, haptic, type SymbolName, ease, rise } from '../ui/kit';
 import { radius, space, useTheme } from '../ui/theme';
@@ -33,9 +34,11 @@ export default function AddPiece() {
   const [cat, setCat] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
+  useEffect(() => captureResult.on((r) => { if (r.kind === 'garment') setPicked(r.picked); }), []);
   const pick = async (camera: boolean) => {
     setError(undefined);
-    try { const p = camera ? await takePhoto() : await pickFromGallery(); if (p) { setPicked(p); haptic.select(); } } catch (e) { setError(e); }
+    if (camera) { router.push({ pathname: '/capture', params: { kind: 'garment' } }); return; } // tips, then a framed camera
+    try { const p = await pickFromGallery(); if (p) { setPicked(p); haptic.select(); } } catch (e) { setError(e); }
   };
   const save = async () => {
     if (!picked) return;
@@ -57,7 +60,7 @@ export default function AddPiece() {
       </View>
       {!picked ? (
         <Animated.View key="options" entering={FadeIn} exiting={FadeOut}>
-          <Option icon="camera" title="Take a photo" subtitle="Lay it flat in good light" onPress={() => pick(true)} testID="add-camera" />
+          <Option icon="camera" title="Take a photo" subtitle="Quick tips, then a framed camera" onPress={() => pick(true)} testID="add-camera" />
           <Option icon="photo.on.rectangle" title="Choose from library" subtitle="Photos, saved product images or screenshots" onPress={() => pick(false)} testID="add-library" />
           <Option icon="link" title="Paste a shop link" subtitle="We'll fetch the product photo" onPress={() => { router.back(); setTimeout(() => router.push('/import'), 350); }} testID="add-link" />
           <Txt v="footnote" color={t.text2} style={{ marginTop: space.l }}>Your original photo is kept. A clean catalogue copy is made in the background.</Txt>

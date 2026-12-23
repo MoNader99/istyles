@@ -69,8 +69,11 @@ const dark: Theme = {
   statusBar: 'light',
 };
 
+/** Light only until dark mode is designed and verified (the dark tokens are kept for that work). */
+export const DARK_MODE_ENABLED = false;
 export function useTheme(): Theme {
-  return useColorScheme() === 'dark' ? dark : light;
+  const scheme = useColorScheme();
+  return DARK_MODE_ENABLED && scheme === 'dark' ? dark : light;
 }
 
 /** Tile colour picked from a stable id so an item keeps its colour everywhere. */

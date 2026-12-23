@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Res,
+  BadRequestException, Controller, ForbiddenException, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Res,
   UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -9,6 +9,8 @@ import { AssetsService } from './assets.service.js';
 import { CurrentUser, type AuthUser } from '../auth/decorators.js';
 import { SecurityEvents } from '../common/security-events.js';
 import { env } from '../config/env.js';
+import { ConsentService } from '../consent/consent.service.js';
+import { checkGarmentPhoto, checkPersonPhoto } from './photo-check.js';
 
 const UPLOADABLE = ['BODY_PHOTO_MEASUREMENT', 'BODY_PHOTO_TRYON', 'GARMENT_ORIGINAL'] as const;
 type Uploadable = (typeof UPLOADABLE)[number];
@@ -17,7 +19,7 @@ type Uploadable = (typeof UPLOADABLE)[number];
 @ApiBearerAuth()
 @Controller('assets')
 export class AssetsController {
-  constructor(private readonly assets: AssetsService, private readonly events: SecurityEvents) {}
+  constructor(private readonly assets: AssetsService, private readonly events: SecurityEvents, private readonly consent: ConsentService) {}
 
   @Post()
   @ApiConsumes('multipart/form-data')
@@ -45,6 +47,27 @@ export class AssetsController {
       ...(asset.isSynthetic ? { 'X-IStyles-Synthetic': 'mock' } : {}),
     });
     res.send(data);
+  }
+
+  /** Guided capture for garments: advice on a photo before it is added. Nothing is stored. */
+  @Post('garment-photo-check')
+  @HttpCode(200)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: env().MAX_UPLOAD_BYTES, files: 1, fields: 0 } }))
+  garmentPhotoCheck(@UploadedFile() file: Express.Multer.File | undefined) {
+    if (!file) throw new BadRequestException('file is required');
+    return checkGarmentPhoto(file.buffer);
+  }
+
+  /** Guided capture: is this try-on photo good enough? Advice only, processed on this machine; never blocks. */
+  @Post(':id/photo-check')
+  @HttpCode(200)
+  async photoCheck(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    const { asset, data } = await this.assets.readOwned(u.id, id);
+    if (asset.kind !== 'BODY_PHOTO_TRYON') throw new BadRequestException('Only try-on photos can be checked');
+    if (!(await this.consent.has(u.id, 'BODY_PHOTO_PROCESSING_LOCAL')))
+      throw new ForbiddenException({ message: 'Consent required before processing body photos', consentType: 'BODY_PHOTO_PROCESSING_LOCAL' });
+    return checkPersonPhoto(data);
   }
 
   @Delete(':id')

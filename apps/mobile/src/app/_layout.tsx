@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect } from 'react';
 import { useFonts, PlusJakartaSans_300Light, PlusJakartaSans_400Regular, PlusJakartaSans_500Medium, PlusJakartaSans_600SemiBold, PlusJakartaSans_700Bold, PlusJakartaSans_800ExtraBold } from '@expo-google-fonts/plus-jakarta-sans';
+import { Appearance } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../core/session';
@@ -29,12 +30,16 @@ function Nav() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="add" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
           <Stack.Screen name="import" options={{ ...sheet, sheetAllowedDetents: [0.7, 1] }} />
+          <Stack.Screen name="capture" options={{ presentation: 'fullScreenModal', headerShown: false, contentStyle: { backgroundColor: t.bg } }} />
           <Stack.Screen name="outfit" options={{ presentation: 'modal', headerShown: false, contentStyle: { backgroundColor: t.bg } }} />
         </Stack.Protected>
       </Stack>
     </>
   );
 }
+
+// Light only for now: the founder palette is a light theme and dark mode has not been designed or verified yet.
+Appearance.setColorScheme('light');
 
 export default function Root() {
   return (

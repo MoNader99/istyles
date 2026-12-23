@@ -3,9 +3,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, Platform, ScrollView, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
-import { pickFromGallery, takePhoto } from '../../../core/picker';
+import { captureResult } from '../../../core/capture-result';
 import { ai, newIdempotencyKey, outfits, profile, waitForJob, wardrobe } from '../../../core/services';
 import type { TryOnRequest } from '../../../core/types';
 import { AuthImage, Btn, Display, Err, Icon, Overline, Pressy, Screen, TextTabs, Txt, capWidth, gutterFor, haptic, useMeasuredWidth, ease, rise } from '../../../ui/kit';
@@ -44,7 +44,6 @@ export default function TryOn() {
   const [showOriginal, setShowOriginal] = useState(false);
   const [since, setSince] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<unknown>();
   const key = useRef<string>(newIdempotencyKey()); // one key per user action: double taps never double-charge
@@ -72,17 +71,9 @@ export default function TryOn() {
   const pieceW = pCols ? Math.floor((panelW - 10 * (pCols - 1)) / pCols) : 96;
   const youW = two ? 84 : 72;
 
-  const addPhoto = () => {
-    const go = async (camera: boolean) => {
-      setUploading(true); setError(undefined);
-      try {
-        const p = camera ? await takePhoto() : await pickFromGallery();
-        if (p) { const a = await profile.uploadBodyPhoto(p, 'tryon'); await qc.invalidateQueries({ queryKey: ['bodyPhotos'] }); setPerson(a.id); haptic.success(); }
-      } catch (e) { setError(e); } finally { setUploading(false); }
-    };
-    if (Platform.OS === 'ios') ActionSheetIOS.showActionSheetWithOptions({ options: ['Take photo', 'Choose from library', 'Cancel'], cancelButtonIndex: 2, title: 'Full-body photo', message: 'Stand straight against a plain wall, arms slightly away from your body.' }, (i) => { if (i < 2) void go(i === 0); });
-    else Alert.alert('Full-body photo', 'Stand straight against a plain wall.', [{ text: 'Camera', onPress: () => void go(true) }, { text: 'Library', onPress: () => void go(false) }, { text: 'Cancel', style: 'cancel' }]);
-  };
+  // Guided capture (tips, camera with timer and line-up guide, photo check). It uploads and hands back the photo.
+  useEffect(() => captureResult.on((r) => { if (r.kind === 'person') { setPerson(r.assetId); setResult(undefined); } }), []);
+  const addPhoto = () => router.push({ pathname: '/capture', params: { kind: 'person' } });
   const generate = async () => {
     if (!person || !garment) return;
     setBusy(true); setError(undefined); setResult(undefined); setSaved(false); setShowOriginal(false); setSince(Date.now());
@@ -166,8 +157,8 @@ export default function TryOn() {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: two ? 0 : -g, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: two ? 0 : g, gap: 10 }}>
         <Pressy onPress={addPhoto} accessibilityRole="button" accessibilityLabel="Add a full-body photo" testID="tryon-add-photo"
           style={{ width: youW, height: youW * 1.36, borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', borderColor: t.text3, alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-          <Icon name={uploading ? 'hourglass' : 'plus'} size={18} color={t.text} weight="light" />
-          <Txt v="caption" color={t.text2}>{uploading ? 'Uploading' : 'Add'}</Txt>
+          <Icon name="plus" size={18} color={t.text} weight="light" />
+          <Txt v="caption" color={t.text2}>Add</Txt>
         </Pressy>
         {photos.data?.map((p) => (
           <Pressy key={p.id} testID={`person-${p.id}`} onPress={() => pickPerson(p.id)} accessibilityRole="button" accessibilityLabel="Your photo" accessibilityState={{ selected: person === p.id }} hapticOnPress={false} scaleTo={0.96}>

@@ -25,6 +25,9 @@ export const profile = {
   quota: () => api<Quota[]>('/me/quota'),
   deleteAccount: (password: string) => api('/me', { method: 'DELETE', body: { password, confirm: 'DELETE' } }),
   deleteAsset: (id: string) => api<void>(`/assets/${id}`, { method: 'DELETE' }),
+  /** Advisory check of a try-on photo, run on this machine. available=false: checker offline, show tips only. */
+  checkGarmentPhoto: (p: Picked) => uploadImage<{ available: boolean; usable?: boolean; issues: string[]; advice: string[] }>('/assets/garment-photo-check', file(p)),
+  checkPhoto: (id: string) => api<{ available: boolean; usable?: boolean; issues: string[]; advice: string[] }>(`/assets/${id}/photo-check`, { method: 'POST' }),
 };
 
 export const wardrobe = {

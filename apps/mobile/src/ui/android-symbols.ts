@@ -2,6 +2,18 @@
 import type { AndroidSymbol } from 'expo-symbols';
 
 export const ANDROID_SYMBOL: Record<string, AndroidSymbol> = {
+  "iphone": "smartphone",
+  "arrow.left.and.right": "swap_horiz",
+  "figure.arms.open": "accessibility",
+  "sun.max": "light_mode",
+  "tshirt": "apparel",
+  "face.smiling": "mood",
+  "rectangle.portrait": "crop_portrait",
+  "viewfinder": "center_focus_weak",
+  "hand.raised": "back_hand",
+  "shoe": "steps",
+  "camera.rotate": "cameraswitch",
+  "arrow.counterclockwise": "undo",
   "arrow.down.circle": "download",
   "arrow.triangle.2.circlepath": "sync",
   "bookmark": "bookmark",

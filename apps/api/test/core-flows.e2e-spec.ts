@@ -346,6 +346,61 @@ describe('core flows', () => {
     });
   });
 
+  describe('guided capture: try-on photo check', () => {
+    it('needs consent, checks only own try-on photos over loopback, passes advice through, degrades when offline', async () => {
+      const seen: string[] = [];
+      const fake: Server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          seen.push(`${req.method} ${req.url} ${Buffer.concat(chunks).length}`);
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(req.url === '/garment/check-photo'
+            ? { usable: true, reasons: ['cut_off'], retake_advice: ['Step back so the whole sleeve is in the photo.'] }
+            : { usable: true, issues: ['feet_cut', 'dark'], advice: ['Step back so your shoes are in the photo.', 'Face a window for brighter light.'] }));
+        });
+      });
+      await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+      const prevUrl = process.env.LOCAL_AI_URL;
+      process.env.LOCAL_AI_URL = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
+      resetEnvForTests();
+      try {
+        const a = await newUser(t.app), b = await newUser(t.app);
+        const person = (await t.http().post('/v1/assets?kind=BODY_PHOTO_TRYON').set(auth(a.token)).attach('file', await testJpeg(), 'p.jpg').expect(201)).body.id;
+        const garment = (await t.http().post('/v1/assets?kind=GARMENT_ORIGINAL').set(auth(a.token)).attach('file', await testJpeg(), 'g.jpg').expect(201)).body.id;
+
+        await t.http().post(`/v1/assets/${person}/photo-check`).set(auth(a.token)).expect(403);
+        expect(seen).toHaveLength(0); // nothing processed before consent
+        await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
+
+        const ok = await t.http().post(`/v1/assets/${person}/photo-check`).set(auth(a.token)).expect(200);
+        expect(ok.body).toEqual({ available: true, usable: true, issues: ['feet_cut', 'dark'], advice: ['Step back so your shoes are in the photo.', 'Face a window for brighter light.'] });
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatch(/^POST \/render\/check-photo \d+$/);
+
+        await t.http().post(`/v1/assets/${garment}/photo-check`).set(auth(a.token)).expect(400);
+        await t.http().post('/v1/me/consents').set(auth(b.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
+        await t.http().post(`/v1/assets/${person}/photo-check`).set(auth(b.token)).expect(404); // other users' photos don't exist for you
+        expect(seen).toHaveLength(1);
+
+        // garment photos: checked without being stored, signed-in users only
+        await t.http().post('/v1/assets/garment-photo-check').attach('file', await testJpeg(), 'g.jpg').expect(401);
+        const before = await t.db.asset.count();
+        const g = await t.http().post('/v1/assets/garment-photo-check').set(auth(a.token)).attach('file', await testJpeg(), 'g.jpg').expect(200);
+        expect(g.body).toEqual({ available: true, usable: true, issues: ['cut_off'], advice: ['Step back so the whole sleeve is in the photo.'] });
+        expect(await t.db.asset.count()).toBe(before);
+        expect(seen.at(-1)).toMatch(/^POST \/garment\/check-photo \d+$/);
+
+        await new Promise<void>((r) => fake.close(() => r()));
+        const off = await t.http().post(`/v1/assets/${person}/photo-check`).set(auth(a.token)).expect(200);
+        expect(off.body).toEqual({ available: false, issues: [], advice: [] });
+      } finally {
+        fake.close();
+        if (prevUrl === undefined) delete process.env.LOCAL_AI_URL; else process.env.LOCAL_AI_URL = prevUrl;
+        resetEnvForTests();
+      }
+    });
+  });
+
   describe('profile + account deletion', () => {
     it('stores measurements encrypted and deletes the whole account', async () => {
       const a = await newUser(t.app);
