@@ -188,6 +188,9 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
     side = max(384, min(int(garment_side), 1024))
     refs = [_jpeg(framed, 1248, 95)] + [_jpeg(g, side) for g in g_imgs]
     job = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), _seeds(seeds))
+    # Diagnostics only: no images, no garment names.
+    print(f"tryon {job.id} slots={[i.slot for i in items]} feet_visible={meta['feet_visible']} "
+          f"issues={meta['quality'].get('issues')} shoes_line={'take off the shoes' in prompt}", flush=True)
     res = await BROKER.run(job)
     res["images"] = await asyncio.to_thread(_finish, framed, meta, res["images"], items, g_imgs)
     return _png_out(res, format, {"prompt": prompt, "framing": framing, "photo_quality": meta["quality"]})
