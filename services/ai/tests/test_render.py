@@ -40,7 +40,7 @@ def test_prompt_layers_in_order_and_bans_extras():
     assert p.index("burgundy half-zip from image 3") < p.index("cream overshirt from image 2")
     assert "nothing underneath" in p and "the burgundy half-zip stays clearly visible" in p
     assert "skirt from image 1 with the blue jeans from image 4" in p
-    assert "except the shoes" in p and "keep exactly the same shoes" in p
+    assert "except their shoes" in p and "keep exactly the same shoes" in p
     assert not re.search(r"\b(he|him|his|man)\b", p, re.I)        # neutral: the person may be anyone
     assert "no extra t-shirt" in p
 
