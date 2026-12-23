@@ -5,11 +5,15 @@ import { TRYON_PROVIDER, type AiProvider } from '../ai/provider.js';
 
 const DAY_MS = 86_400_000;
 const SWEEP_MS = 30 * 60_000; // a new day is picked up within half an hour
+/** Renders older than this used the previous pipeline (grey backdrop, PNG, slower settings): they are redone.
+ *  Bump RENDER_PIPELINE_SINCE when the render pipeline changes again. */
+export const PIPELINE_SINCE = new Date(process.env.RENDER_PIPELINE_SINCE ?? '2026-12-23T12:08:00Z');
 
 /**
  * "Today's look": the outfit of the day (same rule the app used: your outfits newest first, favourites first,
  * rotating by UTC day) and its try-on on your newest try-on photo. A sweep pre-renders it so Today opens with
  * the user already wearing it; POST /v1/today/prerender does the same on demand.
+ * Only renders made with the current pipeline count (PIPELINE_SINCE): older ones are re-rendered.
  * Never renders with a mock provider, and only for users whose consent the try-on service accepts.
  */
 @Injectable()
@@ -65,7 +69,7 @@ export class TodayService implements OnApplicationBootstrap, OnApplicationShutdo
     const photo = await this.newestPhoto(userId);
     const tryOn = photo
       ? await this.db.tryOnRequest.findFirst({
-          where: { userId, outfitId: outfit.id, personAssetId: photo.id, status: { in: ['PENDING', 'COMPLETED'] } },
+          where: { userId, outfitId: outfit.id, personAssetId: photo.id, status: { in: ['PENDING', 'COMPLETED'] }, createdAt: { gte: PIPELINE_SINCE } },
           include: { results: true },
           orderBy: { createdAt: 'desc' },
         })
@@ -85,7 +89,7 @@ export class TodayService implements OnApplicationBootstrap, OnApplicationShutdo
       personAssetId: photo.id,
       garmentItemIds: t.outfit.items.map((i) => i.wardrobeItemId),
       outfitId: t.outfit.id,
-      idempotencyKey: `today:${t.day}:${t.outfit.id}:${photo.id}`,
+      idempotencyKey: `today:${t.day}:${t.outfit.id}:${photo.id}:${PIPELINE_SINCE.getTime()}`,
     });
     return { ...(await this.today(userId, now)), started: !r.deduplicated, jobId: r.jobId };
   }
