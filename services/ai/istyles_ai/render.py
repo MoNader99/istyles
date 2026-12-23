@@ -310,7 +310,7 @@ _FASHN_CATS = {"tops", "bottoms", "one-pieces"}
 @router.post("/eval/fashn")
 async def eval_fashn(request: Request, person: UploadFile = File(...), garments: list[UploadFile] = File(...),
                      categories: str = Form(...), photo_type: str = Form("flat-lay"), steps: int = Form(30),
-                     seed: int = Form(42)):
+                     seed: int = Form(42), cfg_steps: int = Form(-1)):
     """EVALUATION ONLY (this machine): FASHN VTON 1.5 on the PC, garments applied one after another.
     Not used by the app: its human parser is licensed for research/evaluation only. Returns the raw output."""
     _client_local(request)
@@ -321,7 +321,8 @@ async def eval_fashn(request: Request, person: UploadFile = File(...), garments:
         raise HTTPException(400, "steps 10-50")
     imgs = [_jpeg(_decode(await _read_bytes(person)), 1536, 95)] + [_jpeg(_decode(await _read_bytes(g)), 1024, 95) for g in garments]
     job = Job(secrets.token_hex(8), "fashn", "", imgs, steps=steps,
-              extra={"garments": [{"category": c, "photo_type": photo_type} for c in cats], "steps": steps, "seed": seed})
+              extra={"garments": [{"category": c, "photo_type": photo_type} for c in cats], "steps": steps, "seed": seed,
+                     "cfg_steps": None if cfg_steps < 0 else min(cfg_steps, steps)})
     res = await BROKER.run(job)
     im = res["images"][0]
     return {"image_b64": im.get("png_b64"), "mime": "image/jpeg", "stats": res.get("fashn"),

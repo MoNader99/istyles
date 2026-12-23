@@ -208,6 +208,39 @@ from PIL import Image
 from fashn_vton import TryOnPipeline
 t0 = time.time()
 pipe = TryOnPipeline(weights_dir=sys.argv[1])          # loaded once; the worker stops this process when idle
+from fashn_vton.pipeline import get_rf_schedule
+CFG = {"steps": None, "sample_s": 0.0}
+
+
+@torch.inference_mode()
+def fast_sample(*, ca_images, garment_images, person_poses, garment_poses, garment_categories, num_timesteps=30,
+                time_shift_mu=1.5, guidance_scale=1.5, skip_cfg_last_n_steps=1, use_tqdm=False):
+    # FASHN's own Euler sampler, except that guidance (two model passes per step) runs only for the first
+    # CFG["steps"] steps; later steps take the conditional pass alone (half the work). None = original behaviour.
+    t0 = time.time()
+    m = pipe.tryon_model
+    dtype, device, b = ca_images.dtype, ca_images.device, ca_images.shape[0]
+    x = torch.randn((b, m.channels_in, *m.input_shape), dtype=dtype, device=device)
+    ts = get_rf_schedule(num_steps=num_timesteps, mu=time_shift_mu)
+    kw = {"person_poses": person_poses, "garment_poses": garment_poses, "ca_images": ca_images,
+          "garment_images": garment_images, "garment_categories": garment_categories}
+    cfg_until = num_timesteps - skip_cfg_last_n_steps if CFG["steps"] is None else min(CFG["steps"], num_timesteps)
+    for i, (tc, tp) in enumerate(zip(ts[:-1], ts[1:])):
+        tv = torch.full((b,), tc, dtype=dtype, device=device)
+        if i < cfg_until:
+            pr = m.forward_for_cfg(x, tv, **kw)
+            v = pr["v_u"] + guidance_scale * (pr["v_c"] - pr["v_u"])
+        else:
+            v = m.forward(x, tv, **kw)["x"]
+        x = x + (tp - tc) * v
+    x = x.to(dtype=torch.float).clamp_(-1.0, 1.0)
+    from fashn_vton.pipeline import tensor_to_pil
+    torch.cuda.synchronize()
+    CFG["sample_s"] += time.time() - t0
+    return [tensor_to_pil(img, unnormalize=True) for img in x]
+
+
+pipe._sample = fast_sample
 dev = {"cuda": torch.cuda.is_available(), "free_gb": round(torch.cuda.mem_get_info()[0] / 2**30, 2) if torch.cuda.is_available() else 0,
        "params": {k: str(next(m.parameters()).device) + "/" + str(next(m.parameters()).dtype)
                   for k, m in vars(pipe).items() if isinstance(m, torch.nn.Module)}}
@@ -216,6 +249,7 @@ for line in sys.stdin:
     try:
         job = json.load(open(line.strip()))
         torch.cuda.reset_peak_memory_stats()
+        CFG.update(steps=job.get("cfg_steps"), sample_s=0.0)
         person = Image.open(job["person"]).convert("RGB")
         passes = []
         for g in job["garments"]:      # one garment per call: chain them, each result is the next person image
@@ -226,7 +260,7 @@ for line in sys.stdin:
             person = out.images[0].convert("RGB")
             passes.append({"category": g["category"], "seconds": round(time.time() - t, 1)})
         person.save(job["out"], "PNG")
-        print(json.dumps({"passes": passes, "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+        print(json.dumps({"passes": passes, "sampling_s": round(CFG["sample_s"], 1), "cfg_steps": job.get("cfg_steps"), "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
                           "size": list(person.size)}), flush=True)
     except Exception as e:
         print(json.dumps({"error": repr(e)[-600:]}), flush=True)
@@ -331,7 +365,7 @@ def _fashn_run(job, ex):
             paths.append(os.path.join(d, f"{k}.png"))
             Image.open(io.BytesIO(base64.b64decode(b))).save(paths[-1])
         spec = {"person": paths[0], "out": os.path.join(d, "out.png"),
-                "steps": int(ex.get("steps", 30)), "seed": int(ex.get("seed", 42)),
+                "steps": int(ex.get("steps", 30)), "seed": int(ex.get("seed", 42)), "cfg_steps": ex.get("cfg_steps"),
                 "garments": [{"path": p, **g} for p, g in zip(paths[1:], ex.get("garments", []))]}
         json.dump(spec, open(os.path.join(d, "job.json"), "w"))
         t = time.time()
