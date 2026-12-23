@@ -272,3 +272,31 @@ def analyze(img: Image.Image) -> dict:
     attrs["source"] = "local heuristics (PC offline)"
     return {"name": None, "category": h.get("category"), "colors": [c["name"] for c in measured[:2]] or h.get("colors", []),
             "pattern": h.get("pattern"), "attributes": attrs, "confidence": 0.35}
+
+
+VERIFY_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["same_garment", "issues"],
+    "properties": {"same_garment": {"type": "boolean"},
+                   "issues": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 80}}},
+}
+VERIFY_PROMPT = ("Image 1 is a photo of one garment. Image 2 is a product photo generated from it. Is image 2 the SAME "
+                 "garment: same type, colour, pattern, closure (buttons/zip/none), collar, sleeves, pockets and "
+                 "proportions? Ignore background, lighting and wrinkles. Answer JSON; list real differences only.")
+
+
+def same_garment(original: Image.Image, generated: Image.Image) -> tuple[bool, str]:
+    """AI_VERIFY check of a generated product shot against the item photo (garments only, never people).
+    No verifier available (keys off, cap reached, PC offline): accept, as before this check existed."""
+    from . import providers
+
+    def ok(t: str) -> bool:
+        try:
+            return isinstance(json.loads(t).get("same_garment"), bool)
+        except (ValueError, AttributeError):
+            return False
+    text, meta = providers.json_task("verify", VERIFY_PROMPT, VERIFY_SCHEMA, [original, generated], local=None,
+                                     max_tokens=200, image_side=512, validate=ok)
+    if text is None:
+        return True, "not verified (no verifier available)"
+    d = json.loads(text)
+    return bool(d["same_garment"]), "; ".join(d.get("issues") or []) or "same garment"

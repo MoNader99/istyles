@@ -88,3 +88,26 @@ def test_chain_is_configurable(monkeypatch):
     monkeypatch.setenv("AI_RECOMMEND", "local")
     assert P.chain("recommend") == [("local", "")]
     assert P.status()["tasks"]["recommend"]["active"] == "local:local"
+
+
+def test_spending_cap_switches_to_local_and_survives_restart(monkeypatch, tmp_path):
+    f = tmp_path / "spend.json"
+    monkeypatch.setenv("AI_SPEND_FILE", str(f)); monkeypatch.setenv("AI_SPEND_LIMIT_USD", "0.05")
+    monkeypatch.setenv("GEMINI_API_KEY", "y"); monkeypatch.setenv("AI_RECOMMEND", "gemini:m,local")
+    def paid(model, *a):
+        P.BUDGET.charge(model, 0.03); return '{"g":1}'
+    monkeypatch.setattr(P, "_gemini_json", paid)
+    assert P.json_task("recommend", uniq(), {}, local=lambda: "{}")[1]["provider"] == "gemini"   # 0.00 + 0.01 <= 0.05
+    assert P.json_task("recommend", uniq(), {}, local=lambda: "{}")[1]["provider"] == "gemini"   # 0.03 + 0.01 <= 0.05
+    _, meta = P.json_task("recommend", uniq(), {}, local=lambda: "{}")                           # 0.06: capped
+    assert meta["provider"] == "local" and any("spending cap reached" in t for t in meta["tried"])
+    assert abs(P.Budget().spent() - 0.06) < 1e-9                                                 # read back from disk
+    assert P.status()["budget"]["limit_usd"] == 0.05
+
+
+def test_cap_blocks_images_with_their_larger_reserve(monkeypatch, tmp_path):
+    monkeypatch.setenv("AI_SPEND_FILE", str(tmp_path / "s.json")); monkeypatch.setenv("AI_SPEND_LIMIT_USD", "0.05")
+    monkeypatch.setenv("GEMINI_API_KEY", "y"); monkeypatch.setenv("NANO_BANANA_ENABLED", "1")
+    monkeypatch.setattr(P, "_nanobanana_image", lambda *a: pytest.fail("over the cap"))
+    data, meta = P.image_task("product_photo", "p", [Image.new("RGB", (8, 8))], local=lambda: b"flux")
+    assert data == b"flux" and "spending cap" in meta["tried"][0]

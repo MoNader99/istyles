@@ -156,29 +156,51 @@ async def catalog(image: UploadFile = File(...), what: str = Form("")):
         return Response(hit[0], media_type=_mime(hit[0]), headers={"X-Source": hit[1], "X-Cached": "1"})
 
     def work():
-        from . import garment_ai, gpu, outfit_prompt
+        from . import garment_ai, gpu, outfit_prompt, providers
         from .render import BROKER, Job
         import secrets as _s
-        if gpu.available("segment") and gpu.available("generate"):
-            img = garment_ai.prepare(garment.load(data))
-            mask, _ = garment_ai.item_mask(img)
-            item = garment_ai.isolate(img, mask)
-            name = what or garment_ai.product_words(garment_ai.describe_item(item)[0])
-            job = Job(_s.token_hex(8), "product", outfit_prompt.product(outfit_prompt.clean_name(name)),
-                      [gpu._jpeg(item, 768)], 768, 960, 4, [1])   # measured: same shot as 1024/896x1120, 13 s vs 20 s
-            try:
-                res = BROKER.run_sync(job, 120)
-                shot = Image.open(io.BytesIO(base64.b64decode(res["images"][0]["png_b64"]))).convert("RGB")
+        img = garment_ai.prepare(garment.load(data))
+        mask, _ = garment_ai.item_mask(img)                 # PC GPU, else BiRefNet on this Mac
+        item = garment_ai.isolate(img, mask)
+        name = what or garment_ai.product_words(garment_ai.describe_item(item)[0])
+        prompt = outfit_prompt.product(outfit_prompt.clean_name(name))
+
+        def flux() -> bytes | None:
+            if not gpu.available("generate"):
+                return None
+            job = Job(_s.token_hex(8), "product", prompt, [gpu._jpeg(item, 768)], 768, 960, 4, [1])  # 13 s measured
+            res = BROKER.run_sync(job, 120)
+            return base64.b64decode(res["images"][0]["png_b64"])
+
+        # AI_PRODUCT_PHOTO: Nano Banana (when enabled and under the spending cap), else FLUX.2 klein on the PC.
+        # A generated shot is used only when AI_VERIFY agrees it is the same garment.
+        try:
+            out, meta = providers.image_task("product_photo", prompt, [item], local=flux)
+        except Exception:
+            out, meta = None, {}
+        tries = [(out, meta)] if out else []
+        while tries:
+            out, meta = tries.pop(0)
+            shot = Image.open(io.BytesIO(out)).convert("RGB")
+            ok, why = garment_ai.same_garment(item, shot)
+            src = "flux2-klein-4b (PC GPU)" if meta.get("provider") == "local" else f"{meta.get('model')} ({meta.get('provider')})"
+            if ok:
                 cut = garment_ai.transparent(shot, garment_ai.item_mask(shot)[0])   # never an opaque studio box
                 if cut is not None:
                     buf = io.BytesIO()
                     cut.save(buf, "WEBP", quality=90, alpha_quality=100, method=4)
-                    return buf.getvalue(), "flux2-klein-4b (PC GPU)"
-            except Exception:
-                pass
+                    return buf.getvalue(), src
+            print(f"catalog: {src} shot not used: {why if not ok else 'no cutout'}", flush=True)
+            if meta.get("provider") != "local":            # a rejected Nano Banana shot: try FLUX once
+                try:
+                    alt = flux()
+                except Exception:
+                    alt = None
+                if alt:
+                    tries.append((alt, {"provider": "local"}))
         return garment.catalog(data, garment.default_mask_fn()), "local cutout"
     png, src = await _heavy(work)
-    if "PC GPU" in src:
+    if src != "local cutout":
         cache.RESULTS.put(ckey, (png, src))
     return Response(png, media_type=_mime(png), headers={"X-Source": src})
 

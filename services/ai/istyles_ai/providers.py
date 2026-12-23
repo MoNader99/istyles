@@ -58,7 +58,58 @@ DEFAULTS = {
 # list prices per million tokens (input, output), for the usage report; verified 2026-12-23 where noted
 PRICES = {"claude-haiku-5-5": (0.10, 0.50), "gemini-3.5-flash-lite": (0.30, 2.50)}
 IMAGE_PRICE = {"gemini-nano-banana-2.1": 0.0336}     # per 1K image (third-party listings; Google page not reachable)
-REST_S = {"credit": 1800, "auth": 3600, "error": 60}
+REST_S = {"credit": 21600, "auth": 3600, "error": 60, "budget": 3600}
+
+
+class Budget:
+    """Application-level spending cap across every paid provider (AI_SPEND_LIMIT_USD, default $18 of the $20 credit,
+    leaving a $2 buffer). The running total is kept in .local/ai-spend.json, so restarts do not reset it. A call is
+    refused before it is made when the total plus its worst-case cost would pass the cap; then the chain falls
+    through to the local models. Costs are estimated from token counts at list prices (thinking tokens included)."""
+    RESERVE = {"text": 0.01, "image": 0.08}
+
+    def __init__(self):
+        self.lock = threading.Lock()
+
+    @property
+    def path(self) -> str:
+        return os.environ.get("AI_SPEND_FILE") or os.path.join(os.path.dirname(__file__), "..", "..", "..", ".local", "ai-spend.json")
+
+    @property
+    def limit(self) -> float:
+        try:
+            return float(os.environ.get("AI_SPEND_LIMIT_USD", "18"))
+        except ValueError:
+            return 0.0
+
+    def _read(self) -> dict:
+        try:
+            return json.load(open(self.path))
+        except (OSError, ValueError):
+            return {"spent_usd": 0.0, "calls": 0, "by_model": {}}
+
+    def spent(self) -> float:
+        with self.lock:
+            return float(self._read().get("spent_usd", 0.0))
+
+    def allows(self, kind: str) -> bool:
+        return self.spent() + self.RESERVE[kind] <= self.limit
+
+    def charge(self, model: str, usd: float) -> None:
+        with self.lock:
+            d = self._read()
+            d["spent_usd"] = round(float(d.get("spent_usd", 0.0)) + usd, 6)
+            d["calls"] = int(d.get("calls", 0)) + 1
+            d.setdefault("by_model", {})[model] = round(float(d["by_model"].get(model, 0.0)) + usd, 6)
+            d["updated"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(d, f)
+            os.replace(tmp, self.path)
+
+
+BUDGET = Budget()
 RESULTS = cache.LRU("ai-answers", 16)                 # task results, keyed by provider list + inputs
 
 
@@ -124,6 +175,8 @@ def usable(kind: str, model: str, personal: bool) -> tuple[bool, str]:
         return False, why
     if personal and not personal_ok(kind):
         return False, "personal photos stay local"
+    if kind != "local" and not BUDGET.allows("image" if kind == "nanobanana" else "text"):
+        return False, f"spending cap reached (${BUDGET.spent():.2f} of ${BUDGET.limit:.2f})"
     h = _h(f"{kind}:{model}")
     if h.resting_until > time.time():
         return False, f"resting: {h.reason}"
@@ -184,7 +237,8 @@ def _claude_json(model: str, prompt: str, schema: dict, images: list[bytes], max
     if r.stop_reason == "refusal":
         raise ProviderDown("refused")
     h.tokens_in += r.usage.input_tokens; h.tokens_out += r.usage.output_tokens
-    p = PRICES.get(model, (0, 0)); h.cost_usd += (r.usage.input_tokens * p[0] + r.usage.output_tokens * p[1]) / 1e6
+    p = PRICES.get(model, (0, 0)); usd = (r.usage.input_tokens * p[0] + r.usage.output_tokens * p[1]) / 1e6
+    h.cost_usd += usd; BUDGET.charge(model, usd)
     return "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
 
 
@@ -213,11 +267,14 @@ def _gemini_json(model: str, prompt: str, schema: dict, images: list[bytes], max
         raise ProviderDown(f"HTTP {getattr(e, 'code', '?')}")
     u = getattr(r, "usage_metadata", None)
     if u:
-        ti, to = u.prompt_token_count or 0, u.candidates_token_count or 0
+        ti = u.prompt_token_count or 0
+        to = (u.candidates_token_count or 0) + (getattr(u, "thoughts_token_count", 0) or 0)
         h.tokens_in += ti; h.tokens_out += to
-        p = PRICES.get(model, (0, 0))
-        if os.environ.get("GEMINI_PAID") == "1":
-            h.cost_usd += (ti * p[0] + to * p[1]) / 1e6
+        p = PRICES.get(model, (0.30, 2.50))
+        usd = (ti * p[0] + to * p[1]) / 1e6
+    else:
+        usd = Budget.RESERVE["text"]                     # unknown usage: count the worst case
+    h.cost_usd += usd; BUDGET.charge(model, usd)
     return r.text or ""
 
 
@@ -236,7 +293,9 @@ def _nanobanana_image(model: str, prompt: str, images: list[bytes], h: Health) -
     for c in r.candidates or []:
         for p in (c.content.parts if c.content else []) or []:
             if getattr(p, "inline_data", None) and p.inline_data.data:
-                h.images += 1; h.cost_usd += IMAGE_PRICE.get(model, 0)
+                u = getattr(r, "usage_metadata", None)
+                usd = IMAGE_PRICE.get(model, Budget.RESERVE["image"]) + ((u.prompt_token_count or 0) * 0.5 / 1e6 if u else 0)
+                h.images += 1; h.cost_usd += usd; BUDGET.charge(model, usd)
                 return p.inline_data.data
     raise ProviderDown("no image returned")
 
@@ -361,6 +420,7 @@ def status() -> dict:
             rows.append({"provider": kind, "model": model or "local", "usable": ok, "why": why})
         tasks[task] = {"active": next((f"{r['provider']}:{r['model']}" for r in rows if r["usable"]), None), "chain": rows}
     return {"tasks": tasks, "providers": {k: vars(v) for k, v in HEALTH.items()},
+            "budget": {"spent_usd": round(BUDGET.spent(), 4), "limit_usd": BUDGET.limit, "file": os.path.abspath(BUDGET.path)},
             "privacy": {"personal_external": os.environ.get("AI_PERSONAL_EXTERNAL") == "1",
                         "gemini_paid": os.environ.get("GEMINI_PAID") == "1"}}
 
