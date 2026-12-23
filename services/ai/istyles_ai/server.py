@@ -98,6 +98,42 @@ class _StylistReq(BaseModel):
     weather: _Weather | None = None
 
 
+class _WardrobeItem(BaseModel):
+    id: str = Field(max_length=64)
+    name: str = Field("", max_length=120)
+    category: str | None = Field(None, max_length=30)
+    colors: list[str] = Field(default_factory=list, max_length=4)
+    formality: str | None = Field(None, max_length=20)
+    warmth: str | None = Field(None, max_length=10)
+
+
+class _RecommendReq(BaseModel):
+    items: list[_WardrobeItem] = Field(min_length=2, max_length=200)
+    count: int = Field(3, ge=1, le=10)
+    occasion: str | None = Field(None, max_length=60)
+    season: str | None = Field(None, max_length=12)
+    weather: _Weather | None = None
+    styles: list[str] = Field(default_factory=list, max_length=10)
+    favoriteColors: list[str] = Field(default_factory=list, max_length=10)
+    avoidColors: list[str] = Field(default_factory=list, max_length=10)
+
+
+@app.post("/stylist/recommend")
+async def stylist_recommend(b: _RecommendReq):
+    """Outfit picks + one sentence each from AI_RECOMMEND (text only, never photos). Empty when no provider answered:
+    the API then uses its own rules."""
+    from . import stylist
+    return await asyncio.to_thread(stylist.recommend, [i.model_dump() for i in b.items], b.count, b.occasion, b.season,
+                                   b.weather.model_dump() if b.weather else None, b.styles, b.favoriteColors, b.avoidColors)
+
+
+@app.get("/ai/providers")
+async def ai_providers():
+    """Which provider each AI task uses now, and per-provider health, latency and consumption."""
+    from . import providers
+    return providers.status()
+
+
 @app.post("/stylist/reasons")
 async def stylist_reasons(b: _StylistReq):
     """One natural sentence per look from the local model on the PC (cached). Missing looks mean: keep your own
@@ -127,7 +163,7 @@ async def catalog(image: UploadFile = File(...), what: str = Form("")):
             img = garment_ai.prepare(garment.load(data))
             mask, _ = garment_ai.item_mask(img)
             item = garment_ai.isolate(img, mask)
-            name = what or garment_ai.product_words(garment_ai.parse(gpu.describe(item, garment_ai.PROMPT)))
+            name = what or garment_ai.product_words(garment_ai.describe_item(item)[0])
             job = Job(_s.token_hex(8), "product", outfit_prompt.product(outfit_prompt.clean_name(name)),
                       [gpu._jpeg(item, 768)], 768, 960, 4, [1])   # measured: same shot as 1024/896x1120, 13 s vs 20 s
             try:

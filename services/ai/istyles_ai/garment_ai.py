@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import cutout, garment, gpu, models
+from . import cutout, garment, gpu, models, providers
 
 CATEGORIES = ["tops", "bottoms", "dresses", "outerwear", "shoes", "bags", "accessories", "activewear", "sleepwear",
               "modestwear"]
@@ -223,12 +223,37 @@ def prepare(img: Image.Image) -> Image.Image:
     return img
 
 
+SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "required": ["closure", "hood", "name", "category", "type", "colors", "pattern", "material", "details", "formality",
+                 "warmth"],
+    "properties": {
+        "closure": {"type": "string", "enum": CLOSURES}, "hood": {"type": "boolean"}, "name": {"type": "string"},
+        "category": {"type": "string", "enum": CATEGORIES}, "type": {"type": "string"},
+        "colors": {"type": "array", "items": {"type": "string"}},
+        "pattern": {"type": "string", "enum": PATTERNS}, "material": {"type": "string"}, "details": {"type": "string"},
+        "formality": {"type": "string", "enum": FORMALITY}, "warmth": {"type": "string", "enum": WARMTH},
+    },
+}
+SOURCES = {"claude": "Claude {m}", "gemini": "Gemini {m}", "local": "qwen3-vl-2b-instruct (PC GPU)"}
+
+
+def describe_item(item: Image.Image) -> tuple[dict | None, str | None]:
+    """The isolated item (cut out on white: no person, no room) -> parsed attributes and who answered.
+    Provider order from AI_CLASSIFY; the local Qwen on the PC is the last resort."""
+    text, meta = providers.json_task("classify", PROMPT, SCHEMA, [item], local=lambda: gpu.describe(item, PROMPT),
+                                     max_tokens=400, validate=lambda t: parse(t) is not None)
+    if text is None:
+        return None, None
+    return parse(text), SOURCES[meta["provider"]].format(m=meta.get("model"))
+
+
 def analyze(img: Image.Image) -> dict:
     img = prepare(img)
     mask, seg_src = item_mask(img)
     measured = measured_colours(img, mask)
     item = isolate(img, mask)
-    d = parse(gpu.describe(item, PROMPT))
+    d, source = describe_item(item)
     attrs = {"segmentation": seg_src}
     if measured:
         attrs["color_hex"] = measured[0]["hex"]
@@ -237,7 +262,7 @@ def analyze(img: Image.Image) -> dict:
         for k in ("name", "type", "material", "details", "formality", "warmth"):
             if k in d:
                 attrs[k] = d[k]
-        attrs["source"] = "qwen3-vl-2b-instruct (PC GPU)"
+        attrs["source"] = source
         colors = d.get("colors") or [c["name"] for c in measured[:2]]
         conf = 0.85 if "category" in d else 0.6
         return {"name": d.get("name"), "category": d.get("category"), "colors": colors,

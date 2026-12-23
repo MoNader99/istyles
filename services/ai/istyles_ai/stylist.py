@@ -1,12 +1,14 @@
-"""Stylist reasons: one natural sentence per suggested look, written by the local Qwen3-VL-2B (Apache-2.0) on the
-home PC. Nothing leaves the user's machines. The looks themselves still come from the explainable rules in the
-API; this only turns their facts (pieces, colours, formality, warmth, weather) into a sentence a person would say.
+"""Stylist: outfit picks and one natural sentence per look.
+
+Provider order from AI_RECOMMEND (e.g. Claude Haiku, then Gemini Flash-Lite, then the local Qwen3-VL-2B on the
+home PC). Only wardrobe text is sent (item names, categories, colours, formality, warmth, occasion, weather):
+never photos. Picks are validated against the wardrobe; the API keeps its explainable rules as the fallback.
 """
 from __future__ import annotations
 import json
 import re
 
-from . import gpu
+from . import gpu, providers
 from .outfit_prompt import clean_text
 
 SOURCE = "qwen3-vl-2b-instruct (PC GPU)"
@@ -122,8 +124,92 @@ def reasons(looks: list[dict], occasion=None, season=None, weather=None) -> dict
     looks = looks[:MAX_LOOKS]
     if not looks:
         return {"reasons": {}, "source": SOURCE}
-    text = gpu.chat(build(looks, occasion, season, weather), max_tokens=60 * len(looks) + 40)
+    prompt = build(looks, occasion, season, weather)
+    schema = {"type": "object", "additionalProperties": False, "required": [str(n) for n in range(1, len(looks) + 1)],
+              "properties": {str(n): {"type": "string"} for n in range(1, len(looks) + 1)}}
+    text, meta = providers.json_task("recommend", prompt, schema, local=lambda: gpu.chat(prompt, max_tokens=60 * len(looks) + 40),
+                                     max_tokens=60 * len(looks) + 80)
     if text is None:
         return {"reasons": {}, "source": "unavailable (PC offline)"}
+    source = _source(meta)
     got = {n: c for n, c in parse(text, len(looks)).items() if not contradicts(c, weather)}
-    return {"reasons": {str(look.get("id", n)): got[n] for n, look in enumerate(looks, 1) if n in got}, "source": SOURCE}
+    return {"reasons": {str(look.get("id", n)): got[n] for n, look in enumerate(looks, 1) if n in got}, "source": source,
+            "ms": meta.get("ms")}
+
+
+def _source(meta: dict) -> str:
+    return {"claude": f"claude {meta.get('model')}", "gemini": f"gemini {meta.get('model')}"}.get(meta.get("provider"), SOURCE)
+
+
+TOPS = {"tops"}
+SLOT = {"tops": "top", "bottoms": "bottom", "dresses": "one-piece", "outerwear": "outer", "shoes": "shoes",
+        "bags": "bag", "accessories": "accessory", "activewear": "any", "sleepwear": "any", "modestwear": "any"}
+
+
+def valid_look(ids: list[str], items: dict[str, dict]) -> bool:
+    """A wearable look: known items, no duplicates, a top+bottom or a one-piece, at most one of each other slot."""
+    if len(ids) != len(set(ids)) or not 2 <= len(ids) <= 6 or any(i not in items for i in ids):
+        return False
+    cats = [items[i].get("category") for i in ids]
+    slots = [SLOT.get(c or "", "any") for c in cats]
+    for one in ("bottom", "one-piece", "outer", "shoes", "bag"):
+        if slots.count(one) > 1:
+            return False
+    has_base = ("one-piece" in slots) or ("top" in slots and "bottom" in slots) or "any" in slots
+    return has_base and not ("one-piece" in slots and "bottom" in slots)
+
+
+def recommend(items: list[dict], count: int = 3, occasion=None, season=None, weather=None, styles=None,
+              favorite_colors=None, avoid_colors=None) -> dict:
+    """Wardrobe (text only) -> up to `count` outfits [{itemIds, reason}] from AI_RECOMMEND, validated."""
+    items = [it for it in items if it.get("id")][:120]
+    by_id = {str(it["id"]): it for it in items}
+    short = {f"i{n}": str(it["id"]) for n, it in enumerate(items, 1)}   # short ids: fewer tokens, no uuids to mangle
+    lines = [f"i{n}: {_piece(it)}" for n, it in enumerate(items, 1)]
+    ctx = "; ".join(x for x in [
+        f"occasion: {_w(occasion, 40)}" if _w(occasion, 40) else "", f"season: {_w(season, 12)}" if _w(season, 12) else "",
+        f"weather today: {weather_text(weather)}" if weather_text(weather) else "",
+        f"likes styles: {', '.join(_w(x, 20) for x in (styles or [])[:5])}" if styles else "",
+        f"favourite colours: {', '.join(_w(x, 20) for x in (favorite_colors or [])[:5])}" if favorite_colors else "",
+        f"avoid colours: {', '.join(_w(x, 20) for x in (avoid_colors or [])[:5])}" if avoid_colors else ""] if x) or "an ordinary day"
+    prompt = (
+        f"You are a personal stylist. Build {count} different outfits from this wardrobe for: {ctx}.\n"
+        "Each outfit: a top and bottoms (or one dress or one-piece), plus shoes when there are any, optionally one "
+        "outer layer and one bag or accessory. Use only the ids listed. Match colours and formality, dress for the "
+        "weather (warm layers when cold, light pieces when hot), and avoid the colours to avoid. Vary the outfits.\n"
+        "For each, write one warm sentence (12 to 25 words) to the client as \"you\" naming one concrete detail, "
+        "no brand names, no emojis.\nWardrobe:\n" + "\n".join(lines))
+    schema = {"type": "object", "additionalProperties": False, "required": ["outfits"], "properties": {"outfits": {
+        "type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["items", "reason"],
+                                   "properties": {"items": {"type": "array", "items": {"type": "string"}},
+                                                  "reason": {"type": "string"}}}}}}
+
+    def check(text: str) -> bool:
+        try:
+            return bool(_looks(json.loads(text), short, by_id, weather))
+        except ValueError:
+            return False
+
+    text, meta = providers.json_task("recommend", prompt, schema, local=None, max_tokens=120 * count + 100,
+                                     validate=check)
+    if text is None:
+        return {"outfits": [], "source": "unavailable", "tried": meta.get("tried")}
+    return {"outfits": _looks(json.loads(text), short, by_id, weather)[:count], "source": _source(meta),
+            "ms": meta.get("ms"), "cached": meta.get("cached")}
+
+
+def _looks(d: dict, short: dict, by_id: dict, weather) -> list[dict]:
+    out, seen = [], set()
+    for o in (d.get("outfits") or []) if isinstance(d, dict) else []:
+        ids = [short.get(str(x).strip()) for x in (o.get("items") or [])]
+        if None in ids or not valid_look(ids, by_id):
+            continue
+        key = frozenset(ids)
+        if key in seen:
+            continue
+        seen.add(key)
+        reason = clean_sentence(o.get("reason"))
+        if reason and contradicts(reason, weather):
+            reason = None
+        out.append({"itemIds": ids, "reason": reason})
+    return out

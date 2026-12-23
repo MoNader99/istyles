@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resetEnvForTests } from '../config/env.js';
-import { labelOf, writeReasons } from './stylist-reasons.js';
+import { aiRecommend, labelOf, writeReasons } from './stylist-reasons.js';
 
 const pieces = [
   { id: 'a', name: 'Cream wool overshirt', category: 'outerwear', colors: ['cream'], warmth: 'warm' },
@@ -60,4 +60,34 @@ describe('stylist sentences from the local model', () => {
     expect(labelOf(null, { formality: 'smart casual' }, 'formality')).toBe('smart casual');
     expect(labelOf({}, {}, 'warmth')).toBeUndefined();
   });
+});
+
+describe('outfit picks from the AI stylist', () => {
+  const three = [...pieces, { id: 'c', name: 'White sneakers', category: 'shoes', colors: ['white'] }];
+  it('returns validated picks with the provider that chose them', async () => {
+    const seen = await fake(() => ({ status: 200, json: { source: 'gemini:gemini-3.5-flash-lite', outfits: [
+      { itemIds: ['a', 'b', 'c'], reason: 'Cream over blue with clean white sneakers.' },
+      { itemIds: ['a', 'zzz'], reason: 'Invented piece, must be dropped.' },
+      { itemIds: ['b'], reason: 'One piece is not an outfit.' },
+    ] } }));
+    const out = await aiRecommend(three, { occasion: 'office', weather: { tempC: 8 } }, { avoidColors: ['red'] }, 3);
+    expect(out).toEqual([{ itemIds: ['a', 'b', 'c'], reason: 'Cream over blue with clean white sneakers.', score: 1, reasonSource: 'ai', model: 'gemini:gemini-3.5-flash-lite' }]);
+    expect(seen[0]).toMatchObject({ count: 3, occasion: 'office', avoidColors: ['red'], weather: { temp_c: 8 } });
+    expect(seen[0].items).toHaveLength(3);
+  });
+  it('returns null so the rules run when the stylist has nothing, fails or is slow', async () => {
+    await fake(() => ({ status: 200, json: { outfits: [], source: 'unavailable' } }));
+    expect(await aiRecommend(three, {}, {}, 3)).toBeNull();
+    await new Promise<void>((r) => srv!.close(() => r())); srv = undefined;
+    await fake(() => ({ status: 500 }));
+    expect(await aiRecommend(three, {}, {}, 3)).toBeNull();
+    process.env.LOCAL_AI_URL = 'http://127.0.0.1:9'; resetEnvForTests();
+    expect(await aiRecommend(three, {}, {}, 3)).toBeNull();
+  });
+  it('gives up after its time cap', async () => {
+    await fake(() => ({ status: 200, json: { outfits: [{ itemIds: ['a', 'b'], reason: 'late' }] }, delayMs: 7000 }));
+    const t0 = Date.now();
+    expect(await aiRecommend(three, {}, {}, 3)).toBeNull();
+    expect(Date.now() - t0).toBeLessThan(6900);
+  }, 10_000);
 });

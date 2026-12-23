@@ -7,7 +7,52 @@ export interface StylistContext { occasion?: string; season?: string; weather?: 
 export interface WrittenSuggestion extends OutfitSuggestion {
   /** The explainable rule reason, kept when the sentence comes from the model. */
   ruleReason?: string;
-  reasonSource: 'rules' | 'local-model';
+  reasonSource: 'rules' | 'local-model' | 'ai';
+  /** Which model chose the look and wrote the sentence, when it was the AI stylist. */
+  model?: string;
+}
+
+export interface StylistPrefs { styles?: string[]; favoriteColors?: string[]; avoidColors?: string[] }
+const PICK_TIMEOUT_MS = 6_000;
+
+/**
+ * Outfit picks from the AI stylist (POST /stylist/recommend: AI_RECOMMEND chain, text only, never photos).
+ * Every pick is checked against the wardrobe here again; null on any failure so the caller keeps its rules.
+ */
+export async function aiRecommend(
+  pieces: StylistPiece[], ctx: StylistContext, prefs: StylistPrefs, count: number, signal?: AbortSignal,
+): Promise<WrittenSuggestion[] | null> {
+  if (pieces.length < 2 || process.env.AI_STYLIST_PICKS === 'off') return null;
+  const t = AbortSignal.timeout(PICK_TIMEOUT_MS);
+  try {
+    const r = await fetch(`${env().LOCAL_AI_URL}/stylist/recommend`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        items: pieces.slice(0, 200).map((p) => ({
+          id: p.id, name: p.name.slice(0, 120), category: p.category?.slice(0, 30), colors: (p.colors ?? []).slice(0, 4),
+          formality: p.formality?.slice(0, 20), warmth: p.warmth?.slice(0, 10),
+        })),
+        count, occasion: ctx.occasion?.slice(0, 60), season: ctx.season,
+        weather: ctx.weather ? { temp_c: ctx.weather.tempC, condition: ctx.weather.condition?.slice(0, 40) } : undefined,
+        styles: (prefs.styles ?? []).slice(0, 10), favoriteColors: (prefs.favoriteColors ?? []).slice(0, 10),
+        avoidColors: (prefs.avoidColors ?? []).slice(0, 10),
+      }),
+      signal: signal ? AbortSignal.any([signal, t]) : t,
+    });
+    if (!r.ok) return null;
+    const got = (await r.json()) as { outfits?: { itemIds?: unknown; reason?: unknown }[]; source?: unknown };
+    const known = new Set(pieces.map((p) => p.id));
+    const out = (got.outfits ?? []).flatMap((o, n): WrittenSuggestion[] => {
+      const ids = Array.isArray(o.itemIds) ? [...new Set(o.itemIds.filter((x): x is string => typeof x === 'string'))] : [];
+      if (ids.length < 2 || ids.some((id) => !known.has(id)) || typeof o.reason !== 'string' || !o.reason.trim()) return [];
+      return [{ itemIds: ids, reason: o.reason.trim().slice(0, 240), score: 1 - n * 0.01, reasonSource: 'ai', model: typeof got.source === 'string' ? got.source.slice(0, 60) : undefined }];
+    });
+    return out.length ? out.slice(0, count) : null;
+  } catch {
+    if (signal?.aborted) throw signal.reason;
+    return null;
+  }
 }
 
 const TIMEOUT_MS = 25_000;
