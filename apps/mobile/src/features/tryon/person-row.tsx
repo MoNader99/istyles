@@ -27,7 +27,10 @@ export function PersonRow({ value, onChange, bleed = 0 }: { value?: string; onCh
     <View style={{ gap: space.s }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
         <Txt v="headline">You</Txt>
-        <Txt v="footnote" color={t.text2} onPress={() => router.navigate('/me/body')} accessibilityRole="button" suppressHighlighting>Manage photos</Txt>
+        <View style={{ flexDirection: 'row', gap: space.l }}>
+          {value && <Txt v="footnote" color={t.text2} onPress={() => router.push({ pathname: '/tryon/poses', params: { person: value } })} accessibilityRole="button" testID="person-new-poses" suppressHighlighting>New poses</Txt>}
+          <Txt v="footnote" color={t.text2} onPress={() => router.navigate('/me/body')} accessibilityRole="button" suppressHighlighting>Manage photos</Txt>
+        </View>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -bleed, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: bleed, gap: 10 }}>
         <Pressy onPress={() => router.push({ pathname: '/capture', params: { kind: 'person' } })} accessibilityRole="button" accessibilityLabel="Add a photo of you" testID="tryon-add-photo"

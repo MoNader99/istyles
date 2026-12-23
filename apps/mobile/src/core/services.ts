@@ -1,7 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { api, uploadImage } from './api';
-import type { Category, ImportPreview, Job, Me, Outfit, Quota, TryOnEntry, TryOnRequest, WardrobeItem } from './types';
+import type { Category, ImportPreview, Job, Me, Outfit, PoseId, Quota, TryOnEntry, TryOnRequest, WardrobeItem } from './types';
 
 export type Picked = { uri: string; mimeType?: string; fileName?: string | null };
 const file = (p: Picked) => ({ uri: p.uri, mimeType: p.mimeType, name: p.fileName ?? 'image.jpg' });
@@ -85,6 +85,16 @@ export const ai = {
   today: () => api<{ day: number; outfit: { id: string } | null; tryOn: { id: string; status: 'PENDING' | 'COMPLETED' } | null; reason: string | null }>('/today'),
   removeTryOn: (id: string) => api<void>(`/tryon/${id}`, { method: 'DELETE' }),
   job: (id: string) => api<Job>(`/jobs/${id}`),
+};
+
+/** Pose suggestions: the same person and clothes in other poses, made from one of the user's try-on photos. */
+export const poses = {
+  start: (personAssetId: string, idempotencyKey: string, which?: PoseId[]) =>
+    api<{ jobId: string; deduplicated: boolean }>('/poses', { body: { personAssetId, idempotencyKey, ...(which?.length ? { poses: which } : {}) } }),
+  /** Suggestions not kept or discarded yet (they are removed after a day), newest first. */
+  waiting: () => api<{ id: string; createdAt: string }[]>('/assets?kind=BODY_POSE_SUGGESTION'),
+  keep: (assetId: string) => api<{ id: string; kind: string }>(`/poses/${assetId}/keep`, { method: 'POST' }),
+  discard: (assetId: string) => api<void>(`/assets/${assetId}`, { method: 'DELETE' }),
 };
 
 /** Poll a job until it finishes or the client-side deadline passes (server also enforces its own timeout). */

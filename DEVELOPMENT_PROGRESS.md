@@ -76,4 +76,9 @@
 - API: `POST /v1/poses` (job `POSE_SUGGEST`) and `POST /v1/poses/:assetId/keep`.
   - New asset kind `BODY_POSE_SUGGESTION`; migration `20261223160000_pose_suggestions` adds two enum values.
 - Tests: AI 77 passed and 1 skipped; API unit tests 18 passed; e2e 39 passed. Database backup: `.local/backups/pre-pose-202612231758.dump`.
-- The mobile screen is not built. Contract: see API_DOCUMENTATION.md.
+- Mobile screen `tryon/poses`:
+  - Reached from "New poses" on the fitting-room photo row.
+  - Picks the source photo, makes poses (shows progress while the job runs, up to about 70 s), and lists suggestions under "Waiting for you" with Keep and Discard on each.
+  - Kept poses become try-on photos.
+- Maestro flow `tests/e2e/mobile/poses.yaml` passed on the iOS simulator: login → Try On → New poses → grid → Keep (toast; asset becomes BODY_PHOTO_TRYON) → Discard (asset soft-deleted). It ran on a synthetic SCENARIO account; Maestro needs `JAVA_HOME=/opt/homebrew/opt/openjdk@17`.
+- Not yet tested in the app: the "Make poses" job, end to end from the phone. The API side of it was tested.

@@ -1,0 +1,40 @@
+# Pose suggestions screen: reached from "New poses" in the fitting room, lists suggestions waiting for the user,
+# keeps one (it becomes a try-on photo) and discards one. Account needs a try-on photo, local consent and at least
+# two BODY_POSE_SUGGESTION assets (a synthetic SCENARIO account is set up for this; no real photos).
+appId: com.istyles.dev
+---
+- runFlow: _login.yaml
+- tapOn: "Try On"
+- extendedWaitUntil:
+    visible:
+      id: "tryon-screen"
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: "person-new-poses"
+    timeout: 20000
+- tapOn:
+    id: "person-new-poses"
+- extendedWaitUntil:
+    visible: "The same you, new poses"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "Waiting for you"
+    timeout: 15000
+- assertVisible:
+    id: "poses-make"
+- assertVisible: "Make more poses"
+- takeScreenshot: poses-1-list
+- tapOn:
+    id: "pose-keep-.*"
+    index: 0
+- extendedWaitUntil:
+    visible: "Added to your photos"
+    timeout: 10000
+- takeScreenshot: poses-2-kept
+- tapOn:
+    id: "pose-discard-.*"
+    index: 0
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: poses-3-discarded

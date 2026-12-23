@@ -25,3 +25,7 @@ export interface Me {
 }
 export interface Suggestion { itemIds: string[]; reason: string; score: number }
 export interface Quota { kind: string; limit: number; used: number }
+export type PoseId = 'front_relaxed' | 'three_quarter' | 'hands_in_pockets' | 'hands_on_hips' | 'walking';
+/** One AI pose of the user's photo, waiting to be kept (as a try-on photo) or discarded. */
+export interface PoseSuggestion { assetId: string; pose: PoseId; label: string; identityScore: number | null; provider: string | null }
+export interface PoseResult { suggestions: PoseSuggestion[]; notPossible: { pose: string; label: string }[]; disclaimer: string }
