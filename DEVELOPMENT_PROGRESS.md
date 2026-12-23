@@ -49,3 +49,15 @@
 - Guard: temperature is given to the model as a word (cold/cool/mild/hot), and sentences that contradict it are dropped.
 - Measured: ~8–9 s for 3 looks on the founder's wardrobe. Tests: AI 55 passed / 1 skipped, API vitest 15 passed, tsc clean.
 - Known limit: the 2B model may call a warm look fine for hot weather if the rules ever choose one.
+
+## 2026-12-23 — AI model upgrade (4d266a3, 7f2ecb2, c003f89)
+- Provider chains, set in services/ai/.env (`AI_CLASSIFY`, `AI_RECOMMEND`, `AI_VERIFY`, `AI_PRODUCT_PHOTO`, `AI_BODY_POSES`, `AI_TRYON`). Status at `GET :8100/ai/providers`.
+- Claude Haiku 5.5 is first in every chain, but the key has no credit, so it is skipped and rested for 6 h. Gemini 3.5 Flash-Lite is active; local models are the fallback.
+- Spending cap: $18 (`AI_SPEND_LIMIT_USD`), across all paid providers. The ledger is `.local/ai-spend.json` and survives restarts. When the cap is reached, the local models take over.
+- Nano Banana 2.1 makes product photos. Gemini checks that each shot is the same garment before it is used; if the check fails, FLUX on the PC is tried, then the local cutout.
+- Body photos never go to external providers (`AI_PERSONAL_EXTERNAL` is off).
+- Try-on uses FASHN VTON 1.5 (`AI_TRYON=fashn`): 20 steps, guidance on 6, no caching and no compile. That is about 26 s per garment; the first run after a cold start adds a 46 s model load. Shoes and accessories are skipped and reported. FLUX is used when FASHN is unavailable.
+- LICENCE: FASHN's human parser is non-commercial (NVIDIA SegFormer). It must be replaced before any commercial launch.
+- Pending:
+  - PC worker changes (keep FASHN loaded beside the small models, preload it at start) are in `.local/worker-fashn-app.patch`. They are not deployed, because the PC could not fetch new code over Tailscale (gateway fix in c003f89).
+  - Not built yet: MediaPipe pose detection, body-pose generation, and the local try-on check.
