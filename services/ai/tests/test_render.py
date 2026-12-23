@@ -304,6 +304,7 @@ def test_tryon_repeat_is_cached_and_jpeg_output(client, monkeypatch):
     monkeypatch.setattr(person_prep, "restore_identity", lambda f, m, im: (im.resize((im.width * 2, im.height * 2)),
                                                                           {"restored": False}))
     monkeypatch.setattr(outfit_score, "score", lambda *a, **k: {"colour_delta_e": None})
+    monkeypatch.setattr(person_prep, "restage", lambda im: im)
     jobs = []
     gen = io.BytesIO(); framed.save(gen, "JPEG")
     out = base64.b64encode(gen.getvalue()).decode()
@@ -340,3 +341,14 @@ def test_tryon_repeat_is_cached_and_jpeg_output(client, monkeypatch):
     assert third.status_code == 200 and len(jobs) == 2 and len(frames) == 1
     assert third.json()["images"][0]["png_b64"] == third.json()["images"][0]["image_b64"]   # old clients
     assert jobs[0]["images"] and len(jobs[0]["images"]) == 2
+
+
+def test_stage_is_flat_app_colour_and_restage_repaints_background(monkeypatch):
+    bg = np.asarray(person_prep.backdrop(900, 120, 180))
+    assert (bg == np.array([0xEC, 0xE7, 0xDF])).all()             # #ECE7DF everywhere: no gradient, no floor
+    im = Image.new("RGB", (100, 150), (200, 200, 200))             # generated grey background
+    ImageDraw.Draw(im).rectangle((40, 30, 60, 140), fill=(30, 30, 90))
+    m = np.zeros((150, 100), np.uint8); m[30:141, 40:61] = 255
+    monkeypatch.setattr(person_prep, "_mask", lambda img: m)
+    out = np.asarray(person_prep.restage(im))
+    assert tuple(out[5, 5]) == (0xEC, 0xE7, 0xDF) and tuple(out[80, 50]) == (30, 30, 90)

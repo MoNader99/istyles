@@ -98,7 +98,7 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True)
         f"not listed: no extra t-shirt, vest, scarf, hat or belt. They wear only: {listed}. "
         + (f"Keep each colour separate: {'; '.join(colours)}. " if colours else "")
         + "Natural fit and folds for their build. "
-        + ("They stand on the studio floor with a soft natural contact shadow under the shoes. " if feet_visible else "")
+        + ("They stand naturally with both feet on the ground. " if feet_visible else "")
         + "Photorealistic, sharp, natural skin texture, no text."
     )
 

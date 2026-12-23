@@ -264,6 +264,34 @@ async def check_photo(request: Request, person: UploadFile = File(...)):
             "face_found": meta["face"] is not None, "feet_visible": meta["feet_visible"]}
 
 
+@router.post("/render/stage")
+async def stage_photo(request: Request, person: UploadFile = File(...), image_format: str = Form("jpeg"),
+                      max_side: int = Form(0), framing: str = Form("studio")):
+    """A person photo cut out and framed on the flat #ECE7DF stage, exactly as try-on results are (no GPU
+    generation; the cutout uses the PC GPU when online). Returns the image itself."""
+    _client_local(request)
+    image_format = image_format.lower().replace("jpg", "jpeg")
+    if image_format not in ("png", "jpeg", "webp"):
+        raise HTTPException(422, "image_format must be png, jpeg or webp")
+    from . import person_prep
+    p_data = await _read_bytes(person)
+    fkey = cache.key("frame", p_data, framing)
+    framed_meta = cache.FRAMES.get(fkey)
+    if framed_meta is None:
+        try:
+            framed_meta = await asyncio.to_thread(person_prep.frame, _decode(p_data), framing)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        cache.FRAMES.put(fkey, framed_meta)
+    framed, meta = framed_meta
+    im = (meta["hires"] if meta.get("hires") is not None else framed).copy()
+    if max_side:
+        im.thumbnail((max(256, min(int(max_side), 4096)),) * 2, Image.LANCZOS)
+    b64, mime = person_prep.encode(im, image_format)
+    return Response(base64.b64decode(b64), media_type=mime,
+                    headers={"X-Photo-Issues": ",".join(meta["quality"]["issues"])})
+
+
 @router.post("/render/product")
 async def render_product(request: Request, image: UploadFile = File(...), what: str = Form(...),
                          seeds: str = Form("1,2"), format: str = Form("json")):

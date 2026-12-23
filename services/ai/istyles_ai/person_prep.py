@@ -19,7 +19,7 @@ from . import cutout, models
 W, H = int(os.environ.get("TRYON_W", 768)), int(os.environ.get("TRYON_H", 1152))   # generation size (2:3, /16); 832x1248 measured same quality, 20% slower
 UP = 2                      # final images are UP x the generation size
 MAX_SIDE = 3000             # larger inputs are reduced first (speed; no visible loss at UP x 832 wide)
-WALL_TOP, WALL_BOTTOM, FLOOR = (234, 231, 226), (224, 220, 214), (206, 201, 194)
+STAGE = (0xEC, 0xE7, 0xDF)   # the app's one studio colour #ECE7DF: every person image sits on it, flat
 YUNET = os.environ.get("YUNET_ONNX", os.path.join(os.path.dirname(__file__), "..", "weights", "yunet",
                                                   "face_detection_yunet_2023mar.onnx"))
 
@@ -149,13 +149,18 @@ def _choose_person(mask: np.ndarray, faces) -> tuple[np.ndarray, tuple | None, b
 
 
 def backdrop(floor_y: int, w: int = W, h: int = H) -> Image.Image:
-    y = np.arange(h, dtype=np.float32)[:, None]
-    t = np.clip(y / max(floor_y, 1), 0, 1)
-    wall = np.array(WALL_TOP)[None, None] * (1 - t[..., None]) + np.array(WALL_BOTTOM)[None, None] * t[..., None]
-    f = np.clip((y - floor_y) / (40.0 * h / H), 0, 1)[..., None]
-    arr = wall * (1 - f) + np.array(FLOOR)[None, None] * f
-    arr = np.broadcast_to(arr, (h, w, 3)).astype(np.uint8)
-    return Image.fromarray(arr).filter(ImageFilter.GaussianBlur(6 * h / H))
+    """Flat #ECE7DF stage (no vignette, no floor gradient), matching the app. floor_y is kept for callers."""
+    return Image.new("RGB", (w, h), STAGE)
+
+
+def restage(im: Image.Image) -> Image.Image:
+    """Put a generated image's person back on the exact stage colour: the image model drifts the background
+    (greyer, a floor line, a vignette). Mask from BiRefNet (PC GPU, else the Mac)."""
+    m = Image.fromarray(_mask(im)).convert("L")
+    if m.size != im.size:
+        m = m.resize(im.size, Image.BILINEAR)
+    m = m.filter(ImageFilter.GaussianBlur(max(0.6, im.width / 1500)))
+    return Image.composite(im.convert("RGB"), Image.new("RGB", im.size, STAGE), m)
 
 
 def _place(photo: Image.Image, mask: np.ndarray, box, k: int, layout) -> tuple[Image.Image, np.ndarray]:
@@ -373,12 +378,14 @@ def restore_identity(framed: Image.Image, meta: dict, out: Image.Image) -> tuple
 
 
 def restore_identity_all(framed: Image.Image, meta: dict, images: list[dict], image_format: str = "png",
-                         max_side: int = 0) -> list[dict]:
+                         max_side: int = 0, stage: bool = True) -> list[dict]:
     """Worker images (JPEG or PNG in "png_b64") -> face restored, encoded as asked (image_b64 + mime)."""
     out = []
     for it in images:
         im = Image.open(io.BytesIO(base64.b64decode(it["png_b64"]))).convert("RGB")
         fixed, info = restore_identity(framed, meta, im)
+        if stage:
+            fixed = restage(fixed)
         if max_side and max(fixed.size) > max_side:
             fixed.thumbnail((max_side, max_side), Image.LANCZOS)
         b64, mime = encode(fixed, image_format)
