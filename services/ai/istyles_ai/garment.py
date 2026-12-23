@@ -4,7 +4,7 @@ from __future__ import annotations
 import io
 import os
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 40_000_000  # decompression-bomb guard (PIL errors above 2x this)
 
@@ -23,7 +23,8 @@ def name_color(rgb) -> str:
 def load(data: bytes) -> Image.Image:
     img = Image.open(io.BytesIO(data))
     img.load()
-    return img.convert("RGB")
+    # Phone photos store rotation in EXIF: without this a portrait photo is analysed and redrawn sideways.
+    return ImageOps.exif_transpose(img).convert("RGB")
 
 
 def border_mask(img: Image.Image, tol: int = 40) -> np.ndarray:

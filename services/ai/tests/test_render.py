@@ -237,3 +237,47 @@ def test_prompt_replaces_shoes_explicitly():
     p = outfit_prompt.build(items)
     assert "take off the shoes from image 1 completely and put on the black sneakers from image 3" in p
     assert "except the shoes" not in p
+
+
+def test_garment_parse_closure_wins_over_contradicting_words():
+    from istyles_ai import garment_ai
+    d = garment_ai.parse(json.dumps({"closure": "buttons", "hood": False, "name": "Cream Half-Zip Jacket",
+                                     "type": "half-zip jumper", "details": "hooded, button closures, half-zip front"}))
+    assert d["closure"] == "buttons" and d["hood"] is False
+    assert "zip" not in (d["name"] + d["type"] + d["details"]).lower()
+    assert "hood" not in d["details"].lower()
+    keep = garment_ai.parse(json.dumps({"closure": "half-zip", "hood": True, "name": "Grey Half-Zip Hoodie",
+                                        "type": "hoodie", "details": "hooded, half-zip"}))
+    assert keep["name"] == "Grey Half-Zip Hoodie" and "hooded" in keep["details"]
+    bad = garment_ai.parse(json.dumps({"closure": "velcro", "hood": "maybe", "name": "X"}))
+    assert "closure" not in bad and "hood" not in bad
+
+
+def test_product_prompt_uses_checked_name_and_no_feature_words():
+    from istyles_ai import garment_ai
+    p = outfit_prompt.product("garment")
+    assert "this exact garment" in p
+    assert "hood" not in p.lower() and "pocket" not in p.lower()  # the image model adds what the prompt mentions
+    assert garment_ai.product_words({"name": "Cream Button-Down Jacket", "closure": "buttons"}) == \
+        "cream button-down jacket"
+    assert garment_ai.product_words({"category": "bottoms", "colors": ["blue"]}) == "blue trousers"
+    assert garment_ai.product_words(None) == "garment"
+
+
+def test_garment_load_applies_exif_rotation():
+    import io
+    from PIL import Image
+    from istyles_ai import garment
+    im = Image.new("RGB", (40, 20), "white")
+    ex = Image.Exif(); ex[0x0112] = 6  # rotate 90 on display
+    buf = io.BytesIO(); im.save(buf, "JPEG", exif=ex.tobytes())
+    assert garment.load(buf.getvalue()).size == (20, 40)
+
+
+def test_garment_category_agrees_with_garment_word():
+    from istyles_ai import garment_ai
+    p = lambda **d: garment_ai.parse(json.dumps(d))
+    assert p(name="Burgundy Half-Zip Knit Jumper", type="half-zip jumper", category="outerwear")["category"] == "tops"
+    assert p(name="Cream Overshirt", type="overshirt", category="tops")["category"] == "outerwear"
+    assert p(name="Light Wash Jeans", type="jeans", category="tops")["category"] == "bottoms"
+    assert p(name="Cream Button-Down Shirt", category="outerwear")["category"] == "outerwear"  # no rule: kept

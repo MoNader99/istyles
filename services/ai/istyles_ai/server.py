@@ -64,8 +64,7 @@ async def garment_check_photo(image: UploadFile = File(...)):
 
 @app.post("/garment/catalog")
 async def catalog(image: UploadFile = File(...), what: str = Form("")):
-    """Clean product photo of the item. PC GPU: item isolated (BiRefNet), named (Qwen3-VL) if `what` is not given,
-    redrawn as a studio product shot (FLUX.2 klein 4B). PC offline: the local cutout on a plain background."""
+    """Clean product photo of the item. PC GPU: item isolated (BiRefNet),     redrawn as a studio product shot (FLUX.2 klein 4B). PC offline: the local cutout on a plain background."""
     data = await read(image)
 
     def work():
@@ -77,10 +76,7 @@ async def catalog(image: UploadFile = File(...), what: str = Form("")):
             img.thumbnail((2048, 2048))
             mask, _ = garment_ai.item_mask(img)
             item = garment_ai.isolate(img, mask)
-            name = what
-            if not name:
-                d = garment_ai.parse(gpu.describe(item, garment_ai.PROMPT)) or {}
-                name = d.get("type") and f"{' '.join(d.get('colors', [])[:1])} {d['type']}".strip() or "garment"
+            name = what or garment_ai.product_words(garment_ai.parse(gpu.describe(item, garment_ai.PROMPT)))
             job = Job(_s.token_hex(8), "product", outfit_prompt.product(outfit_prompt.clean_name(name)),
                       [gpu._jpeg(item, 1024)], 896, 1120, 4, [1])
             try:

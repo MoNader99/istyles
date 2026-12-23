@@ -98,7 +98,7 @@ class Extras:
             from huggingface_hub import snapshot_download
             from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
             path = snapshot_download(VLM_REPO, revision=VLM_REV, local_files_only=True)
-            self.proc = AutoProcessor.from_pretrained(path, backend="pil")
+            self.proc = AutoProcessor.from_pretrained(path)
             self.vlm = Qwen3VLForConditionalGeneration.from_pretrained(path, dtype=torch.bfloat16).eval()
             caps.append("describe")
         except Exception:

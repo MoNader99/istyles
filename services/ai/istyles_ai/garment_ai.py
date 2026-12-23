@@ -18,14 +18,19 @@ CATEGORIES = ["tops", "bottoms", "dresses", "outerwear", "shoes", "bags", "acces
               "modestwear"]
 PATTERNS = ["solid", "striped", "checked", "printed", "graphic", "textured", "floral", "colour-block"]
 FORMALITY = ["casual", "smart casual", "formal", "sport", "lounge"]
+CLOSURES = ["buttons", "full zip", "half-zip", "laces", "pull-on", "none"]
 
 PROMPT = (
     "You are a fashion catalogue editor. The photo shows one clothing item or accessory. Describe only that item. "
-    "Reply with one JSON object and nothing else, with these keys:\n"
+    "Reply with one JSON object and nothing else, with these keys, in this order:\n"
+    f'"closure": look closely at the front: exactly one of {json.dumps(CLOSURES)} (a row of buttons is "buttons", '
+    'a zip from the neck to the chest only is "half-zip");\n'
+    '"hood": true only if the item has a hood, else false;\n'
     '"name": a short shop-style product name in Title Case, 2 to 5 words, like "Burgundy Half-Zip Knit Jumper" or '
-    '"Light Wash Straight Leg Jeans";\n'
+    '"Light Wash Straight Leg Jeans", with no brand names;\n'
     f'"category": exactly one of {json.dumps(CATEGORIES)} (jackets, coats, overshirts worn open over other clothes '
-    'and blazers are "outerwear"; shirts, t-shirts, polos, jumpers and hoodies are "tops"; trousers, jeans, shorts '
+    'and blazers are "outerwear"; pyjamas, nightwear and matching sleep sets of top and bottoms are "sleepwear"; '
+    'shirts, t-shirts, polos, jumpers and hoodies are "tops"; trousers, jeans, shorts '
     'and skirts are "bottoms");\n'
     '"type": the garment type in a few lowercase words, like "half-zip jumper";\n'
     '"colors": a list of 1 or 2 everyday fashion colour names, main colour first, like ["burgundy"] or '
@@ -39,6 +44,60 @@ PROMPT = (
 
 def _clean(s, n: int) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s\-/&',.()]", "", str(s)))[:n].strip()
+
+
+_ZIP = re.compile(r"\b(half|quarter|full)?[- ]?zip(ped|-up| up)?\b", re.I)
+_HOOD = re.compile(r"\bhood(ed|ie)?\b,?\s*", re.I)
+
+
+_CATEGORY_WORDS = [  # first match wins: outer garments before the tops they contain ("overshirt" ⊃ "shirt")
+    ("outerwear", r"\b(jacket|coat|blazer|overshirt|shacket|parka|gilet|trench)\b"),
+    ("sleepwear", r"\b(pyjamas?|pajamas?|nightwear|nightdress|nightgown|sleep ?set)\b"),
+    ("dresses", r"\bdress\b"),
+    ("bottoms", r"\b(jeans|trousers|chinos|shorts|skirt|joggers|leggings)\b"),
+    ("shoes", r"\b(trainers|sneakers|boots|loafers|sandals|shoes)\b"),
+    ("tops", r"\b(jumper|sweater|pullover|cardigan|hoodie|sweatshirt|t-shirt|tee|polo|blouse|tank top)\b"),
+]
+
+
+def _reconcile(out: dict) -> None:
+    """Small models contradict themselves ("button closures, half-zip front"): the closure and hood answers,
+    asked first and on their own, win over words in the name, type and details."""
+    def fix(rx, repl=""):
+        for k in ("name", "type", "details"):
+            if k in out:
+                v = re.sub(r"\s{2,}", " ", rx.sub(repl, out[k])).strip(" ,-")
+                v = re.sub(r"\s+,", ",", v)
+                if v:
+                    out[k] = v
+                else:
+                    out.pop(k)
+    # The category must agree with the model's own garment word (it once filed a half-zip jumper as outerwear).
+    words = f"{out.get('type', '')} {out.get('name', '')}".lower()
+    for cat, rx in _CATEGORY_WORDS:
+        if re.search(rx, words):
+            out["category"] = cat
+            break
+    if out.get("closure") == "buttons":
+        fix(_ZIP)
+    if out.get("hood") is False and out.get("type", "").lower() != "hoodie":
+        fix(_HOOD)
+
+
+_NOUN_BY_CATEGORY = {"tops": "top", "bottoms": "trousers", "outerwear": "jacket", "shoes": "shoes", "bags": "bag",
+                     "dresses": "dress"}
+
+
+def product_words(d: dict | None) -> str:
+    """Words for the product-shot prompt. The image model follows them closely (a wrong "half-zip" redraws a
+    button overshirt as a pullover; "button front" turned jeans into a shirt), so: the name after the closure
+    check, else colour + a safe noun, else nothing specific. Never extra feature words."""
+    if not d:
+        return "garment"
+    if d.get("name"):
+        return d["name"].lower()
+    noun = _NOUN_BY_CATEGORY.get(d.get("category", ""), "garment")
+    return f"{(d.get('colors') or [''])[0]} {noun}".strip()
 
 
 def parse(text: str) -> dict | None:
@@ -72,6 +131,12 @@ def parse(text: str) -> dict | None:
         v = _clean(d.get(k, ""), n)
         if v:
             out[k] = v
+    clo = str(d.get("closure", "")).strip().lower()
+    if clo in CLOSURES:
+        out["closure"] = clo
+    if isinstance(d.get("hood"), bool):
+        out["hood"] = d["hood"]
+    _reconcile(out)
     f = str(d.get("formality", "")).strip().lower()
     if f in FORMALITY:
         out["formality"] = f
