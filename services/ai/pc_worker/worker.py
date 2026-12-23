@@ -110,7 +110,7 @@ class Extras:
             path = snapshot_download(VLM_REPO, revision=VLM_REV, local_files_only=True)
             self.proc = AutoProcessor.from_pretrained(path)
             self.vlm = Qwen3VLForConditionalGeneration.from_pretrained(path, dtype=torch.bfloat16).eval()
-            caps.append("describe")
+            caps += ["describe", "chat"]   # chat: the same model, text only (stylist sentences)
         except Exception:
             log("description model unavailable: " + traceback.format_exc()[-400:])
         return caps
@@ -139,7 +139,8 @@ class Extras:
                 torch.cuda.empty_cache()
         self.vlm.to("cuda")
         try:
-            msgs = [{"role": "user", "content": [{"type": "image", "image": img}, {"type": "text", "text": prompt}]}]
+            content = ([{"type": "image", "image": img}] if img is not None else []) + [{"type": "text", "text": prompt}]
+            msgs = [{"role": "user", "content": content}]
             inputs = self.proc.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True,
                                                    return_dict=True, return_tensors="pt").to("cuda")
             out = self.vlm.generate(**inputs, max_new_tokens=int(max_new_tokens), do_sample=False)
@@ -214,6 +215,9 @@ def main():
                 if job["kind"] == "segment":
                     res = extras.segment(Image.open(io.BytesIO(base64.b64decode(job["images"][0]))))
                     log(f"job {job['id']} segment {time.time() - t0:.1f}s")
+                elif job["kind"] == "chat":
+                    res = extras.describe(None, job["prompt"], (job.get("extra") or {}).get("max_new_tokens", 300), pipe)
+                    log(f"job {job['id']} chat {time.time() - t0:.1f}s")
                 elif job["kind"] == "describe":
                     res = extras.describe(Image.open(io.BytesIO(base64.b64decode(job["images"][0]))).convert("RGB"),
                                           job["prompt"], (job.get("extra") or {}).get("max_new_tokens", 300), pipe)

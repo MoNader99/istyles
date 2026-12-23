@@ -18,6 +18,7 @@ CATEGORIES = ["tops", "bottoms", "dresses", "outerwear", "shoes", "bags", "acces
               "modestwear"]
 PATTERNS = ["solid", "striped", "checked", "printed", "graphic", "textured", "floral", "colour-block"]
 FORMALITY = ["casual", "smart casual", "formal", "sport", "lounge"]
+WARMTH = ["light", "medium", "warm"]   # how warm the piece is to wear: drives weather-aware suggestions
 CLOSURES = ["buttons", "full zip", "half-zip", "laces", "pull-on", "none"]
 
 PROMPT = (
@@ -38,7 +39,9 @@ PROMPT = (
     f'"pattern": one of {json.dumps(PATTERNS)};\n'
     '"material": your best guess, like "knit", "denim", "cotton twill", "leather", "suede", "fleece";\n'
     '"details": up to 15 words about visible construction: collar, closures, pockets, length, fit;\n'
-    f'"formality": one of {json.dumps(FORMALITY)}.'
+    f'"formality": one of {json.dumps(FORMALITY)};\n'
+    f'"warmth": how warm it is to wear, one of {json.dumps(WARMTH)} (t-shirts, linen and sandals are "light"; '
+    'coats, wool knits, fleece and boots are "warm").'
 )
 
 
@@ -140,6 +143,9 @@ def parse(text: str) -> dict | None:
     f = str(d.get("formality", "")).strip().lower()
     if f in FORMALITY:
         out["formality"] = f
+    w = str(d.get("warmth", "")).strip().lower()
+    if w in WARMTH:
+        out["warmth"] = w
     return out
 
 
@@ -209,7 +215,7 @@ def analyze(img: Image.Image) -> dict:
         attrs["color_hex"] = measured[0]["hex"]
         attrs["measured_colors"] = ", ".join(f"{c['hex']} {int(c['share'] * 100)}%" for c in measured)
     if d:
-        for k in ("name", "type", "material", "details", "formality"):
+        for k in ("name", "type", "material", "details", "formality", "warmth"):
             if k in d:
                 attrs[k] = d[k]
         attrs["source"] = "qwen3-vl-2b-instruct (PC GPU)"

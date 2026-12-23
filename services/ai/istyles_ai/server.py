@@ -10,6 +10,7 @@ import psutil
 from PIL import Image
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from . import garment, models, render, tryon
 
@@ -69,6 +70,42 @@ async def garment_check_photo(image: UploadFile = File(...)):
     def work():
         return garment_check.check(img, mask_fn=lambda im: garment_ai.item_mask(im)[0])
     return await _heavy(work)
+
+
+class _StylistItem(BaseModel):
+    name: str = Field("", max_length=120)
+    category: str | None = Field(None, max_length=40)
+    colors: list[str] = Field(default_factory=list, max_length=6)
+    formality: str | None = Field(None, max_length=30)
+    warmth: str | None = Field(None, max_length=20)
+
+
+class _StylistLook(BaseModel):
+    id: str = Field(..., max_length=80)
+    items: list[_StylistItem] = Field(..., min_length=1, max_length=8)
+    notes: str = Field("", max_length=300)
+
+
+class _Weather(BaseModel):
+    temp_c: float | None = Field(None, ge=-60, le=60)
+    condition: str | None = Field(None, max_length=40)
+
+
+class _StylistReq(BaseModel):
+    looks: list[_StylistLook] = Field(..., min_length=1, max_length=10)
+    occasion: str | None = Field(None, max_length=60)
+    season: str | None = Field(None, max_length=20)
+    weather: _Weather | None = None
+
+
+@app.post("/stylist/reasons")
+async def stylist_reasons(b: _StylistReq):
+    """One natural sentence per look from the local model on the PC (cached). Missing looks mean: keep your own
+    reason (PC offline or the model's answer was unusable for that look)."""
+    from . import stylist
+    looks = [lk.model_dump() for lk in b.looks]
+    return await asyncio.to_thread(stylist.reasons, looks, b.occasion, b.season,
+                                   b.weather.model_dump() if b.weather else None)
 
 
 @app.post("/garment/catalog")

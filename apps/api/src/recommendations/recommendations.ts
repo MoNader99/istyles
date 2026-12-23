@@ -8,11 +8,15 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { JobsService } from '../jobs/jobs.service.js';
 import { AI_PROVIDER, type AiProvider } from '../ai/provider.js';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { env } from '../config/env.js';
+import { labelOf, writeReasons } from '../ai/stylist-reasons.js';
 
 const Req = z.object({
   occasion: z.string().max(60).optional(),
   season: z.enum(['spring', 'summer', 'autumn', 'winter']).optional(),
   count: z.number().int().min(1).max(10).default(3),
+  /** Optional weather for today, used only to word the stylist sentence. */
+  weather: z.object({ tempC: z.number().min(-60).max(60).optional(), condition: z.string().max(40).optional() }).strict().optional(),
   idempotencyKey: z.string().min(8).max(100).optional(),
 }).strict();
 type Req = z.infer<typeof Req>;
@@ -32,12 +36,18 @@ export class RecommendationsService implements OnModuleInit {
         occasion: p.occasion, season: p.season, count: p.count,
         styles: pref?.styles ?? [], favoriteColors: pref?.favoriteColors ?? [], avoidColors: pref?.avoidColors ?? [],
       }, signal);
+      const written = env().AI_PROVIDER === 'local' && env().NODE_ENV !== 'test'
+        ? await writeReasons(suggestions, items.map((i) => ({
+          id: i.id, name: i.name, category: i.category?.slug, colors: i.colors,
+          formality: labelOf(i.attributes, i.aiLabels, 'formality'), warmth: labelOf(i.attributes, i.aiLabels, 'warmth'),
+        })), { occasion: p.occasion, season: p.season, weather: p.weather }, signal)
+        : suggestions.map((s) => ({ ...s, reasonSource: 'rules' as const }));
       await this.db.aiUsage.create({ data: { userId: job.userId, jobId: job.id, operation: 'recommend', provider: this.ai.meta.name, model: this.ai.meta.model } });
-      return { engine: 'rules+' + this.ai.meta.name, suggestions } as unknown as Prisma.InputJsonValue;
+      return { engine: 'rules+' + this.ai.meta.name, suggestions: written } as unknown as Prisma.InputJsonValue;
     });
   }
   async request(userId: string, b: Req) {
-    const key = b.idempotencyKey ?? createHash('sha256').update(JSON.stringify([b.occasion, b.season, b.count, Math.floor(Date.now() / 60_000)])).digest('hex').slice(0, 40);
+    const key = b.idempotencyKey ?? createHash('sha256').update(JSON.stringify([b.occasion, b.season, b.count, b.weather, Math.floor(Date.now() / 60_000)])).digest('hex').slice(0, 40);
     const { job, created } = await this.jobs.enqueue({ userId, type: 'RECOMMEND', payload: b, idempotencyKey: `rec:${key}`, credit: 'AI_REQUEST', timeoutSec: 60 });
     return { jobId: job.id, deduplicated: !created };
   }

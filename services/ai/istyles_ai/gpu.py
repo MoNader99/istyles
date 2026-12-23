@@ -57,3 +57,20 @@ def describe(img: Image.Image, prompt: str, max_tokens: int = 300) -> str | None
         if text:
             cache.TEXT.put(k, text)
     return text
+
+
+def chat(prompt: str, max_tokens: int = 300) -> str | None:
+    """Text-only answer from the local Qwen3-VL-2B on the PC (cached per prompt). None when unavailable."""
+    if not available("chat"):
+        return None
+    k = cache.key("chat", prompt, max_tokens)
+    text = cache.TEXT.get(k)
+    if text is None:
+        try:
+            res = BROKER.run_sync(Job(secrets.token_hex(8), "chat", prompt, [], extra={"max_new_tokens": max_tokens}), 120)
+        except Exception:
+            return None
+        text = res.get("text")
+        if text:
+            cache.TEXT.put(k, text)
+    return text
