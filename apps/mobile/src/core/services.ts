@@ -100,6 +100,15 @@ export const poses = {
   discard: (assetId: string) => api<void>(`/assets/${assetId}`, { method: 'DELETE' }),
 };
 
+export type ChangeKind = 'item' | 'photo';
+export interface ChangeInfo { used: number; limit: number; remaining: number; tip: string | null }
+/** "Change this picture": a limited number of AI edits per product photo or AI studio photo. */
+export const changes = {
+  info: (kind: ChangeKind, id: string) => api<ChangeInfo>(`/changes/${kind}/${id}`),
+  make: (kind: ChangeKind, id: string, instruction: string) =>
+    api<ChangeInfo & { jobId: string }>(`/changes/${kind}/${id}`, { method: 'POST', body: { instruction } }),
+};
+
 /** Poll a job until it finishes or the client-side deadline passes (server also enforces its own timeout). */
 export async function waitForJob(id: string, { intervalMs = 1000, deadlineMs = 330_000 } = {}): Promise<Job> {
   const end = Date.now() + deadlineMs;

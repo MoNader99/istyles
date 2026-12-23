@@ -48,6 +48,7 @@ function Nav() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="add" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
           <Stack.Screen name="import" options={{ ...sheet, sheetAllowedDetents: [0.7, 1] }} />
+          <Stack.Screen name="change" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
           <Stack.Screen name="capture" options={{ presentation: 'fullScreenModal', headerShown: false, contentStyle: { backgroundColor: t.bg } }} />
           <Stack.Screen name="outfit" options={{ presentation: 'modal', headerShown: false, contentStyle: { backgroundColor: t.bg } }} />
         </Stack.Protected>

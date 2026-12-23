@@ -84,6 +84,14 @@ export default function Body() {
                   <Icon name="sparkles" size={10} color="#1C1B17" />
                   <Txt v="caption" color="#1C1B17" style={{ fontWeight: '600' }}>AI</Txt>
                 </View>)}
+              {p.sourceAssetId && !making.has(p.id) && (
+                <View style={{ position: 'absolute', top: 6, left: 6 }}>
+                  <Pressy onPress={() => { haptic.select(); router.push({ pathname: '/change', params: { kind: 'photo', id: p.id, assetId: p.id } }); }}
+                    accessibilityRole="button" accessibilityLabel="Change this picture" testID={`body-change-${p.id}`} hitSlop={8} scaleTo={0.92}
+                    style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="wand.and.stars" size={14} color="#1C1B17" weight="medium" />
+                  </Pressy>
+                </View>)}
               <View style={{ position: 'absolute', top: 6, right: 6 }}>
                 <Pressy onPress={() => remove(p.id)} accessibilityRole="button" accessibilityLabel="Delete this photo" testID={`body-delete-${p.id}`} hitSlop={8} scaleTo={0.92}
                   style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}>

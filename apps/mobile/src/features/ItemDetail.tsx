@@ -65,6 +65,9 @@ export function ItemDetailView({ id, embedded, paneWidth, onDeleted }: { id: str
             {d.processedAssetId && d.originalAssetId && <View style={{ alignSelf: 'center' }}>
               <TextTabs inset={false} value={view} onChange={setView} items={[{ value: 'catalog', label: 'Catalogue' }, { value: 'original', label: 'Your photo' }]} />
             </View>}
+            {d.status === 'READY' && d.processedAssetId && view === 'catalog' && (
+              <Btn kind="secondary" size="m" icon="wand.and.stars" title="Change this picture" style={{ alignSelf: 'center' }} testID="item-change"
+                onPress={() => { haptic.select(); router.push({ pathname: '/change', params: { kind: 'item', id: d.id, assetId: d.processedAssetId! } }); }} />)}
           </Animated.View>
           {d.status === 'FAILED' && (
             <Animated.View entering={FadeInDown.duration(380).easing(ease).withInitialValues(rise)}
