@@ -1,8 +1,9 @@
 """LAN gateway on the Mac (stdlib only). Lets the home PC render worker reach the loopback AI service.
 
-- Answers only clients in RENDER_LAN (default 192.168.1.0/24).
+- Answers only clients in RENDER_LAN: comma list of networks (default the home LAN; add the private
+  Tailscale range 100.64.0.0/10 so the PC can reach the Mac when either is away from home).
 - Forwards /worker/* (and nothing else) to the AI service on 127.0.0.1:8100; the AI service checks the bearer token.
-- Serves the worker's own files (/pc/worker.py, /pc/worker.ps1) and, to RENDER_PC_IP only, /pc/worker.env.
+- Serves the worker's own files (/pc/worker.py, /pc/worker.ps1) and, to RENDER_PC_IP (comma list) only, /pc/worker.env.
 - POST /log appends worker log lines to .local/pc-worker.log.
 Run with a firewall-allowed Python:  python3 services/ai/pc_worker/lan_gateway.py
 """
@@ -15,12 +16,12 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-LAN = ipaddress.ip_network(os.environ.get("RENDER_LAN", "192.168.1.0/24"))
-PC_IP = os.environ.get("RENDER_PC_IP", "192.168.1.5")
+LANS = [ipaddress.ip_network(n.strip()) for n in os.environ.get("RENDER_LAN", "192.168.1.0/24").split(",") if n.strip()]
+PC_IPS = {a.strip() for a in os.environ.get("RENDER_PC_IP", "192.168.1.5").split(",") if a.strip()}
 UPSTREAM = os.environ.get("RENDER_UPSTREAM", "http://127.0.0.1:8100")
 TOKEN_FILE = os.path.join(REPO, ".local", "render-worker.token")
 LOG = os.path.join(REPO, ".local", "pc-worker.log")
-FILES = {"worker.py", "worker.ps1", "setup2.ps1"}
+FILES = {"worker.py", "worker.ps1", "setup2.ps1", "tailscale.ps1"}
 # the reviewed, pinned BiRefNet copy (MIT) for the PC: code + safetensors weights only
 BIREFNET = os.path.join(REPO, "services", "ai", "weights", "birefnet")
 BIREFNET_FILES = {"birefnet.py", "BiRefNet_config.py", "config.json", "model.safetensors", "REVISION"}
@@ -30,7 +31,7 @@ class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def _lan(self):
-        if ipaddress.ip_address(self.client_address[0]) not in LAN:
+        if not any(ipaddress.ip_address(self.client_address[0]) in n for n in LANS):
             self.send_error(403)
             return False
         return True
@@ -74,7 +75,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._send(200, open(os.path.join(HERE, name), "rb").read())
         if name.startswith("birefnet/") and name[9:] in BIREFNET_FILES:
             return self._send(200, open(os.path.join(BIREFNET, name[9:]), "rb").read())
-        if name == "worker.env" and self.client_address[0] == PC_IP and os.path.exists(TOKEN_FILE):
+        if name == "worker.env" and self.client_address[0] in PC_IPS and os.path.exists(TOKEN_FILE):
             tok = open(TOKEN_FILE).read().strip()
             return self._send(200, f"RENDER_WORKER_TOKEN={tok}\n".encode())
         self.send_error(404)

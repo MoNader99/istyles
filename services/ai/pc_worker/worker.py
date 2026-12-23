@@ -2,7 +2,7 @@
 
 Loads the model once and keeps it warm, long-polls the Mac for jobs (outbound only: no open port on this PC),
 renders, posts the images back. Inputs live in memory only; nothing is written to disk.
-Env: RENDER_MAC (default http://192.168.1.9), RENDER_WORKER_TOKEN (or C:\\istyles\\worker.env).
+Env: RENDER_MACS (comma list, tried in order with failover; default: home LAN, then the Mac's Tailscale address), RENDER_WORKER_TOKEN (or C:\\istyles\\worker.env).
 """
 import base64
 import gc
@@ -23,7 +23,9 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import torch
 from PIL import Image
 
-MAC = os.environ.get("RENDER_MAC", "http://192.168.1.9")
+# Home LAN first (fastest), then the Mac's private Tailscale address for when the Mac is away from home.
+MACS = [m.strip().rstrip("/") for m in os.environ.get("RENDER_MACS", "http://192.168.1.9").split(",") if m.strip()]
+MAC = MACS[0]
 REPO, REV = "black-forest-labs/FLUX.2-klein-4B", "e7b7dc27f91deacad38e78976d1f2b499d76a294"
 ENV_FILE = r"C:\istyles\worker.env"
 
@@ -132,10 +134,21 @@ class Extras:
 
 
 def http(method, path, body=None, timeout=40, extra=None):
+    """Request to the current Mac address; when it cannot be reached, fail over to the next one."""
+    global MAC
     h = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json", **(extra or {})}
-    req = urllib.request.Request(MAC + path, data=body, method=method, headers=h)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.status, r.read()
+    for attempt in range(len(MACS)):
+        req = urllib.request.Request(MAC + path, data=body, method=method, headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, OSError) as e:
+            if attempt == len(MACS) - 1 or "timed out" in str(e) and path.startswith("/worker/next"):
+                raise
+            MAC = MACS[(MACS.index(MAC) + 1) % len(MACS)]
+            print(f"mac unreachable, trying {MAC}", flush=True)
 
 
 def render(pipe, job):
