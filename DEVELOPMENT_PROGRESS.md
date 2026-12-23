@@ -98,3 +98,13 @@
 - Tests: API e2e 41 passed, including `studio.e2e-spec.ts`; unit tests 18 passed.
 - The asset e592c5e9 (the founder's reference) is a 1024x1536 PNG uploaded at 03:55 local time, before any person-generation code existed. Our pipeline didn't make it.
 - Mobile: not done. It should show an "AI-generated" label when `sourceAssetId` is set, and progress from `studioJobId`.
+
+## 2026-12-23 — Fix: beards on women in pose and studio photos
+- Cause: the pose prompt (pose.py) asked for the "identical face, hairstyle, beard…" — tuned on the founder — and FLUX
+  added beards to clean-shaven faces. The face restore stops at the chin and SFace compares the inner face, so the
+  identity check passed them (0.67–0.92). Reproduced on a fictional FLUX-generated woman: 3 of 3 poses bearded.
+- Fix: no facial-hair words in any generation prompt (also removed "facial hair" from the try-on prompt);
+  new check `pose.facial_hair_kept` (chin vs cheek lightness, YuNet landmarks) rejects any result that gains or loses
+  facial hair. After the fix: woman 0 beards, founder keeps his beard, both pass. AI tests 79 passed, 1 skipped.
+- `STUDIO_MODEL_ON_UPLOAD=off` in apps/api/.env until the founder re-enables it. Yasmine's bearded studio photos were
+  hidden by the mobile session; her originals are her try-on photos again.

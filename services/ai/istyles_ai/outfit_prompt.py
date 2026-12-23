@@ -99,7 +99,7 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True)
     listed = ", ".join(it.name for it in items) + (f", and their own {' and '.join(keep)} from image 1" if keep else "")
     return (
         "Edit image 1. Change only the clothes of the person in image 1. Everything else must stay exactly as in image 1: "
-        "the same person with the identical face, eyes, nose, mouth, facial hair, hair, skin tone and expression, the same "
+        "the same person with the identical face, eyes, nose, mouth, hair, skin tone and expression, the same "
         "body shape, build, height and proportions, the same pose, arms, hands and framing, the same background "
         "and lighting.\n"
         "Remove " + (f"the clothes the person wears in image 1 except their {' and '.join(keep)}" if keep

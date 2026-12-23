@@ -192,6 +192,53 @@ def same_person(a: Image.Image, b: Image.Image) -> dict:
     return {"score": round(score, 3), "same": score >= SAME_PERSON}
 
 
+# A generated face must keep the photo's facial hair, or lack of it. SFace compares the inner face, so a beard added
+# around a restored face still scores as "the same person" (0.67-0.92 measured on beards put on women). The chin below
+# the mouth, relative to the cheeks, is darker with facial hair: measured 0.88 clean-shaven -> 0.55-0.60 with an added
+# beard; a bearded photo 0.33 -> 0.41-0.55 when regenerated; correct results moved by at most 0.02 (clean) / 0.22 (beard).
+HAIR_ADDED, HAIR_REMOVED = -0.20, 0.30   # cropping alone moved the ratio by up to 0.08
+
+
+def chin_darkness(im: Image.Image) -> float | None:
+    """Mean lightness below the mouth (chin) divided by that of the cheeks; None without a face."""
+    import cv2
+    from . import person_prep
+    a = np.asarray(im.convert("RGB"))
+    det = cv2.FaceDetectorYN.create(person_prep.YUNET, "", (a.shape[1], a.shape[0]), 0.6)
+    _, faces = det.detect(cv2.cvtColor(a, cv2.COLOR_RGB2BGR))
+    if faces is None or not len(faces):
+        return None
+    f = max(faces, key=lambda r: r[2] * r[3])
+    x, y, w, h = f[:4]
+    eye_y, nose_x = (f[5] + f[7]) / 2, f[8]
+    mouth_l, mouth_r, mouth_y = min(f[10], f[12]), max(f[10], f[12]), (f[11] + f[13]) / 2
+    L = cv2.cvtColor(a, cv2.COLOR_RGB2LAB)[..., 0].astype(np.float32)
+
+    def region(x0, y0, x1, y1):
+        return L[int(max(0, y0)):int(max(0, y1)), int(max(0, x0)):int(max(0, x1))].ravel()
+    mw = mouth_r - mouth_l
+    chin = region(mouth_l - 0.15 * mw, mouth_y + 0.10 * h, mouth_r + 0.15 * mw, y + 1.02 * h)
+    cheeks = np.concatenate([region(x + 0.12 * w, eye_y + 0.18 * h, nose_x - 0.12 * w, mouth_y - 0.05 * h),
+                             region(nose_x + 0.12 * w, eye_y + 0.18 * h, x + 0.88 * w, mouth_y - 0.05 * h)])
+    if chin.size < 20 or cheeks.size < 20:
+        return None
+    return float(chin.mean() / max(1.0, cheeks.mean()))
+
+
+def facial_hair_kept(original: Image.Image, generated: Image.Image) -> dict:
+    """{"ok": bool | None, "change": ..., "why": ...}: did the generated face gain or lose facial hair?"""
+    with _LOCK:
+        a, b = chin_darkness(original), chin_darkness(generated)
+    if a is None or b is None:
+        return {"ok": None, "why": "no face found"}
+    change = round(b - a, 3)
+    if change < HAIR_ADDED:
+        return {"ok": False, "change": change, "why": "facial hair added"}
+    if change > HAIR_REMOVED:
+        return {"ok": False, "change": change, "why": "facial hair removed"}
+    return {"ok": True, "change": change}
+
+
 # ---------- pose suggestions ----------
 
 POSES: dict[str, dict] = {
@@ -219,7 +266,9 @@ DEFAULT_POSES = ("front_relaxed", "three_quarter", "hands_in_pockets", "walking"
 
 
 def pose_prompt(pose_id: str) -> str:
-    return ("Image 1 shows a person. Show this exact same person: identical face, hairstyle, beard, skin tone, body "
+    # Never name facial features the photo may not have (an earlier "beard" here put beards on women): the face is
+    # copied from image 1, and check_suggestion() rejects a result whose lower face differs from the photo.
+    return ("Image 1 shows a person. Show this exact same person: identical face, hairstyle, skin tone, body "
             "shape and height, wearing exactly the same clothes and shoes with the same colours, fit and details. "
             f"Change only the pose: {POSES[pose_id]['words']}. Full body from head to feet in frame, the same plain "
             "studio background and soft lighting, photorealistic, sharp. Do not change the face, the clothes or "
@@ -227,9 +276,12 @@ def pose_prompt(pose_id: str) -> str:
 
 
 def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str) -> dict:
-    """Is the generated photo usable: a full body in the asked pose, and the same person (SFace)?"""
+    """Is the generated photo usable: a full body in the asked pose, the same person (SFace) and the same facial hair,
+    or lack of it (SFace alone passed beards put on women)?"""
     d = detect(generated)
     ident = same_person(original, generated)
+    hair = facial_hair_kept(original, generated)
     pose_ok = bool(d.get("found")) and d.get("full_body", False) and POSES[pose_id]["check"](d)
     return {"pose_ok": pose_ok, "pose": {k: d.get(k) for k in ("facing", "turned", "arms", "full_body", "stepping")},
-            "identity": ident, "usable": pose_ok and ident.get("same") is True}
+            "identity": ident, "facial_hair": hair,
+            "usable": pose_ok and ident.get("same") is True and hair.get("ok") is True}

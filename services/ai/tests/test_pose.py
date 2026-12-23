@@ -56,11 +56,41 @@ def test_detect_advice(monkeypatch):
 def test_suggestion_needs_pose_and_same_person(monkeypatch):
     monkeypatch.setattr(P, "detect", lambda img: {"found": True, **P.describe(body(), W, H)})
     monkeypatch.setattr(P, "same_person", lambda a, b: {"score": 0.8, "same": True})
+    monkeypatch.setattr(P, "facial_hair_kept", lambda a, b: {"ok": True, "change": 0.0})
     img = Image.new("RGB", (W, H))
     assert P.check_suggestion(img, img, "front_relaxed")["usable"] is True
     assert P.check_suggestion(img, img, "hands_on_hips")["usable"] is False          # asked pose not shown
     monkeypatch.setattr(P, "same_person", lambda a, b: {"score": 0.1, "same": False})
     assert P.check_suggestion(img, img, "front_relaxed")["usable"] is False          # someone else's face
+    monkeypatch.setattr(P, "same_person", lambda a, b: {"score": 0.9, "same": True})
+    monkeypatch.setattr(P, "facial_hair_kept", lambda a, b: {"ok": False, "why": "facial hair added"})
+    assert P.check_suggestion(img, img, "front_relaxed")["usable"] is False          # same face, but a beard added
+    monkeypatch.setattr(P, "facial_hair_kept", lambda a, b: {"ok": None, "why": "no face found"})
+    assert P.check_suggestion(img, img, "front_relaxed")["usable"] is False          # unknown is not a pass
+
+
+def test_prompt_never_names_facial_hair():
+    # "beard" in the prompt put beards on women (2026-12-23): no pose prompt may name features the photo may lack
+    for pid in P.POSES:
+        t = P.pose_prompt(pid).lower()
+        assert not any(w in t for w in ("beard", "moustache", "mustache", "facial hair", "stubble", " man", "woman"))
+
+
+FIX = __import__("pathlib").Path(__file__).parent / "fixtures" / "facial_hair"
+
+
+@pytest.mark.skipif(not __import__("os").path.exists(__import__("istyles_ai.person_prep", fromlist=["YUNET"]).YUNET),
+                    reason="face detector not downloaded")
+def test_real_faces_beard_added_to_clean_shaven_woman_is_rejected():
+    # synthetic fixtures (fictional person, local FLUX): the outputs of the old "beard" prompt and of the fixed one
+    woman = Image.open(FIX / "SCENARIO-clean-shaven-woman.jpg")
+    for f in ("SCENARIO-woman-beard-added.jpg", "SCENARIO-woman-beard-added-2.jpg"):
+        r = P.facial_hair_kept(woman, Image.open(FIX / f))
+        assert r["ok"] is False and r["why"] == "facial hair added", (f, r)
+    for f in ("SCENARIO-woman-fixed.jpg", "SCENARIO-woman-fixed-2.jpg"):
+        assert P.facial_hair_kept(woman, Image.open(FIX / f))["ok"] is True, f
+    assert P.facial_hair_kept(woman, woman)["change"] == 0
+    assert P.facial_hair_kept(woman, Image.new("RGB", (400, 600)))["ok"] is None
 
 
 def test_prompt_keeps_person_and_clothes():
