@@ -8,14 +8,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { captureResult } from '../core/capture-result';
 import { pickFromGallery } from '../core/picker';
-import { profile, type Picked } from '../core/services';
-import { Btn, Display, Err, Icon, IconBtn, Pressy, Spinner, Txt, haptic, ease, rise, type SymbolName } from '../ui/kit';
+import { profile, waitForJob, type Picked } from '../core/services';
+import { Btn, Display, Err, Icon, IconBtn, PersonImage, Pressy, Spinner, Txt, haptic, ease, rise, type SymbolName } from '../ui/kit';
 import { STUDIO, space, useTheme } from '../ui/theme';
 
 const INK = '#1C1B17';
 type Kind = 'person' | 'garment';
 type Phase = 'intro' | 'camera' | 'nocamera' | 'review';
 type Check = { state: 'idle' | 'checking' | 'done'; available?: boolean; issues: string[]; advice: string[]; assetId?: string };
+/** The AI studio photo made from an upload of you (on the home PC): making, made (studioId), or not possible (the upload is used). */
+type Studio = { state: 'none' | 'making' | 'done' | 'failed'; studioId?: string };
 const RULES: { icon: SymbolName; text: string }[] = [
   { icon: 'figure.stand', text: 'Head to shoes in the frame' },
   { icon: 'sun.max', text: 'A plain wall and soft, even light' },
@@ -66,6 +68,10 @@ export default function Capture() {
   const [shot, setShot] = useState<Picked>();
   const [check, setCheck] = useState<Check>({ state: 'idle', issues: [], advice: [] });
   const [error, setError] = useState<unknown>();
+  const [studio, setStudio] = useState<Studio>({ state: 'none' });
+  const live = useRef(true);
+  const studioJob = useRef<string>(undefined);
+  useEffect(() => () => { live.current = false; }, []);
   const cam = useRef<CameraView>(null);
   const tick = useRef<ReturnType<typeof setInterval>>(undefined);
   useEffect(() => () => clearInterval(tick.current), []);
@@ -100,14 +106,29 @@ export default function Capture() {
       if (r.available) (r.advice.length ? haptic.warn : haptic.success)();
       return;
     }
+    setStudio({ state: 'none' });
     try {
       const a = await profile.uploadBodyPhoto(p, 'tryon');
       await qc.invalidateQueries({ queryKey: ['bodyPhotos'] });
+      if (a.studioJobId) void makeStudio(a.studioJobId);
       let r: { available: boolean; issues: string[]; advice: string[] } = { available: false, issues: [], advice: [] };
       try { r = await profile.checkPhoto(a.id); } catch { /* not consented yet, or checker offline */ }
       setCheck({ state: 'done', available: r.available, issues: r.issues, advice: r.advice, assetId: a.id });
       if (r.available) (r.advice.length ? haptic.warn : haptic.success)();
     } catch (e) { setCheck({ state: 'idle', issues: [], advice: [] }); setError(e); }
+  };
+
+  /** The server turns the upload into a studio photo (~20-40 s). If none passes its checks, the upload itself is the photo. */
+  const makeStudio = async (jobId: string) => {
+    studioJob.current = jobId; setStudio({ state: 'making' });
+    try {
+      const j = await waitForJob(jobId, { intervalMs: 1500, deadlineMs: 240_000 });
+      const id = j.status === 'SUCCEEDED' ? (j.result?.studioAssetId as string | null | undefined) : undefined;
+      await qc.invalidateQueries({ queryKey: ['bodyPhotos'] });
+      if (!live.current || studioJob.current !== jobId) return;
+      if (id) { setStudio({ state: 'done', studioId: id }); setCheck((c) => ({ ...c, assetId: id })); haptic.success(); }
+      else setStudio({ state: 'failed' });
+    } catch { if (live.current && studioJob.current === jobId) setStudio({ state: 'failed' }); }
   };
 
   const shoot = async () => {
@@ -128,7 +149,7 @@ export default function Capture() {
 
   const retake = async () => {
     const id = check.assetId;
-    setShot(undefined); setCheck({ state: 'idle', issues: [], advice: [] }); setError(undefined);
+    setShot(undefined); setCheck({ state: 'idle', issues: [], advice: [] }); setError(undefined); setStudio({ state: 'none' }); studioJob.current = undefined;
     setPhase(kind === 'person' && !perm?.granted ? 'intro' : 'camera');
     if (id) { await profile.deleteAsset(id).catch(() => undefined); await qc.invalidateQueries({ queryKey: ['bodyPhotos'] }); }
   };
@@ -243,6 +264,19 @@ export default function Capture() {
         <IconBtn name="xmark" label="Close" color={t.text2} onPress={() => router.back()} size={34} />
         <View style={{ borderRadius: 24, overflow: 'hidden', backgroundColor: STUDIO, height: Math.min(narrow * 1.15, 520), borderCurve: 'continuous' }}>
           {shot && <Image source={{ uri: shot.uri }} style={{ flex: 1 }} contentFit="contain" transition={200} />}
+          {studio.state === 'done' && (
+            <Animated.View entering={FadeIn.duration(600)} style={StyleSheet.absoluteFill}>
+              <PersonImage assetId={studio.studioId} style={{ flex: 1, borderRadius: 0 }} />
+              <View style={{ position: 'absolute', left: 14, top: 14, flexDirection: 'row', gap: 6, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.94)' }}>
+                <Icon name="sparkles" size={12} color={INK} />
+                <Txt v="caption" color={INK} style={{ fontWeight: '600' }}>AI-generated studio photo</Txt>
+              </View>
+            </Animated.View>)}
+          {studio.state === 'making' && !checking && (
+            <Animated.View entering={FadeIn} style={{ position: 'absolute', left: 14, bottom: 14, flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.94)' }}>
+              <Spinner size={13} color={INK} width={1.5} />
+              <Txt v="footnote" color={INK}>Making your studio photo…</Txt>
+            </Animated.View>)}
           {checking && (
             <Animated.View entering={FadeIn} style={{ position: 'absolute', left: 14, bottom: 14, flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.94)' }}>
               <Spinner size={13} color={INK} width={1.5} />
@@ -266,12 +300,16 @@ export default function Capture() {
                 {!blocked && <Txt v="footnote" color={t.text2}>You can still use it; the result just won’t be as good.</Txt>}
               </>)}
             {!check.available && <Txt v="subhead" color={t.text2}>The photo check is offline right now. If you followed the tips, you’re good to go.</Txt>}
+            {studio.state === 'making' && <Txt v="footnote" color={t.text2}>We’re turning it into a studio photo of you on your home PC. It takes under a minute.</Txt>}
+            {studio.state === 'done' && <Txt v="footnote" color={t.text2}>Your studio photo is ready. Try-ons will use it; your original stays private.</Txt>}
+            {studio.state === 'failed' && <Txt v="footnote" color={t.text2}>A studio photo wasn’t possible this time, so try-ons will use your photo as it is.</Txt>}
           </Animated.View>)}
 
         <Err error={error} />
         <View style={{ flexDirection: 'row', gap: space.s }}>
           <Btn kind="secondary" title="Retake" icon="arrow.counterclockwise" onPress={retake} style={{ flex: 1 }} testID="capture-retake" />
-          <Btn title={check.advice.length ? 'Use anyway' : 'Use photo'} icon="checkmark" onPress={use} disabled={checking || blocked || (kind === 'person' && !check.assetId)} style={{ flex: 1.4 }} testID="capture-use" />
+          <Btn title={check.advice.length && studio.state !== 'done' ? 'Use anyway' : 'Use photo'} icon="checkmark" onPress={use} busy={studio.state === 'making'} busyTitle="Making…"
+            disabled={checking || blocked || studio.state === 'making' || (kind === 'person' && !check.assetId)} style={{ flex: 1.4 }} testID="capture-use" />
         </View>
       </View>
     </ScrollView>

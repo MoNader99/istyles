@@ -34,8 +34,9 @@ export const profile = {
   setPreferences: (b: Partial<Me['preference']>) => api('/me/preferences', { method: 'PUT', body: b }),
   setMeasurements: (m: Record<string, number>) => api('/me/measurements', { body: m }),
   uploadBodyPhoto: async (p: Picked, purpose: 'measurement' | 'tryon') =>
-    uploadImage<{ id: string }>(`/assets?kind=${purpose === 'tryon' ? 'BODY_PHOTO_TRYON' : 'BODY_PHOTO_MEASUREMENT'}`, file(await shrink(p, 2000))),
-  bodyPhotos: () => api<{ id: string; kind: string }[]>('/assets?kind=BODY_PHOTO_TRYON'),
+    uploadImage<{ id: string; studioJobId?: string | null }>(`/assets?kind=${purpose === 'tryon' ? 'BODY_PHOTO_TRYON' : 'BODY_PHOTO_MEASUREMENT'}`, file(await shrink(p, 2000))),
+  /** sourceAssetId set = an AI studio photo made from that upload (the upload itself is kept out of this list). */
+  bodyPhotos: () => api<{ id: string; kind: string; sourceAssetId?: string | null }[]>('/assets?kind=BODY_PHOTO_TRYON'),
   consents: () => api<Record<string, { granted: boolean }>>('/me/consents'),
   setConsent: (type: string, granted: boolean) => api('/me/consents', { body: { type, granted } }),
   quota: () => api<Quota[]>('/me/quota'),

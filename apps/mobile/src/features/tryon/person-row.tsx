@@ -42,9 +42,13 @@ export function PersonRow({ value, onChange, bleed = 0 }: { value?: string; onCh
           const on = value === p.id;
           return (
             <Pressy key={p.id} testID={`person-${p.id}`} onPress={() => { haptic.select(); onChange(p.id); }} hapticOnPress={false} scaleTo={0.96}
-              accessibilityRole="button" accessibilityLabel="Your photo" accessibilityState={{ selected: on }}>
+              accessibilityRole="button" accessibilityLabel={p.sourceAssetId ? "Your AI studio photo" : "Your photo"} accessibilityState={{ selected: on }}>
               <View style={{ borderRadius: 17, padding: 2, borderWidth: 1.5, borderColor: on ? t.text : 'transparent' }}>
                 <PersonImage assetId={p.id} fit="cover" style={{ width: w - 7, height: w * 1.33 - 7, borderRadius: 12 }} />
+                {p.sourceAssetId && (
+                  <View style={{ position: 'absolute', right: 5, bottom: 5, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="sparkles" size={10} color="#1C1B17" />
+                  </View>)}
               </View>
             </Pressy>
           );

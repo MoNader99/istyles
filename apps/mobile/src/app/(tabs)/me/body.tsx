@@ -46,7 +46,7 @@ export default function Body() {
   return (
     <Screen onLayout={m.onLayout} maxWidth={720} style={{ gap: 36 }}>
       <View style={{ gap: space.m }}>
-        <Txt v="subhead" color={t.text2}>Full-length photos for your try-ons. Stored encrypted; delete them any time.</Txt>
+        <Txt v="subhead" color={t.text2}>Full-length photos for your try-ons. Each one becomes an AI studio photo of you (marked AI); your original stays private. Delete them any time.</Txt>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           <Pressy onPress={() => router.push({ pathname: '/capture', params: { kind: 'person' } })} accessibilityRole="button" accessibilityLabel="Add a photo of you" testID="body-add"
             style={{ width: w, height: w * 1.4, borderRadius: 16, backgroundColor: t.fill, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -57,6 +57,11 @@ export default function Body() {
           {photos.data?.map((p) => (
             <Animated.View key={p.id} exiting={FadeOut.duration(200)} layout={LinearTransition.duration(240)} style={{ width: w, height: w * 1.4, opacity: deleting === p.id ? 0.4 : 1 }}>
               <PersonImage assetId={p.id} fit="cover" style={{ width: w, height: w * 1.4, borderRadius: 16 }} />
+              {p.sourceAssetId && (
+                <View accessibilityLabel="AI-generated studio photo" style={{ position: 'absolute', left: 6, bottom: 6, flexDirection: 'row', gap: 4, alignItems: 'center', paddingVertical: 4, paddingHorizontal: 8, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.94)' }}>
+                  <Icon name="sparkles" size={10} color="#1C1B17" />
+                  <Txt v="caption" color="#1C1B17" style={{ fontWeight: '600' }}>AI</Txt>
+                </View>)}
               <View style={{ position: 'absolute', top: 6, right: 6 }}>
                 <Pressy onPress={() => remove(p.id)} accessibilityRole="button" accessibilityLabel="Delete this photo" testID={`body-delete-${p.id}`} hitSlop={8} scaleTo={0.92}
                   style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}>
