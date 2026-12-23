@@ -2,7 +2,7 @@ import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, View, useWindowDimensions } from 'react-native';
+import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
@@ -17,22 +17,17 @@ const INK = '#1C1B17';
 type Phase = 'tips' | 'camera' | 'nocamera' | 'review';
 type Check = { state: 'idle' | 'checking' | 'done'; available?: boolean; advice: string[]; assetId?: string };
 
-/** Line-up guide for a full-body photo: head near the top line, shoes above the bottom line. */
+/**
+ * Line-up guide for a full-body photo: a realistic person contour (CC0, see assets/capture/CREDITS.md) between a
+ * head line and a feet line. Stand where the outline is.
+ */
 function Silhouette({ top, bottom }: { top: number; bottom: number }) {
-  const c = 'rgba(255,255,255,0.85)';
-  const line = { position: 'absolute' as const, left: '12%' as const, right: '12%' as const, height: 1, backgroundColor: 'rgba(255,255,255,0.55)' };
+  const line = { position: 'absolute' as const, left: '14%' as const, right: '14%' as const, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.4)' };
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top, bottom, alignItems: 'center' }}>
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top, bottom }}>
       <View style={[line, { top: 0 }]} />
       <View style={[line, { bottom: 0 }]} />
-      <View style={{ position: 'absolute', top: 10, bottom: 10, aspectRatio: 0.36, alignItems: 'center' }}>
-        <View style={{ width: '30%', aspectRatio: 0.82, borderRadius: 999, borderWidth: 2, borderColor: c, borderStyle: 'dashed' }} />
-        <View style={{ width: '82%', flex: 0.46, marginTop: 6, borderTopLeftRadius: 40, borderTopRightRadius: 40, borderRadius: 16, borderWidth: 2, borderColor: c, borderStyle: 'dashed' }} />
-        <View style={{ flexDirection: 'row', gap: 8, flex: 0.54, width: '52%', marginTop: 4 }}>
-          <View style={{ flex: 1, borderRadius: 14, borderWidth: 2, borderColor: c, borderStyle: 'dashed' }} />
-          <View style={{ flex: 1, borderRadius: 14, borderWidth: 2, borderColor: c, borderStyle: 'dashed' }} />
-        </View>
-      </View>
+      <Image source={require('../../assets/capture/body-guide.png')} contentFit="contain" style={{ position: 'absolute', top: 6, bottom: 6, left: 0, right: 0 }} />
     </View>
   );
 }
