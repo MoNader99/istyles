@@ -87,10 +87,10 @@ describe('studio model photo on upload', () => {
     const up = await upload(a.token, 30);
     const before = seen.length;
     await jobs.tick();
-    expect(seen.slice(before).map((x) => /name="poses"\r\n\r\n(\w+)/.exec(x)?.[1])).toEqual(['hands_in_pockets', 'front_relaxed']);
+    expect(seen.slice(before).map((x) => /name="poses"\r\n\r\n(\w+)/.exec(x)?.[1])).toEqual(['hands_in_pockets']);   // one request per photo, no automatic second pose
     const job = (await t.http().get(`/v1/jobs/${up.studioJobId}`).set(auth(a.token)).expect(200)).body;
     expect(job.status).toBe('SUCCEEDED');
-    expect(job.result).toMatchObject({ studioAssetId: null, originalAssetId: up.id, rejected: ['hands_in_pockets', 'front_relaxed'] });
+    expect(job.result).toMatchObject({ studioAssetId: null, originalAssetId: up.id, rejected: ['hands_in_pockets'] });
     expect((await tryonPhotos(a.token)).map((x) => x.id)).toEqual([up.id]);
     // a retry after a finished job is a new attempt with another seed (a finished job is never reused)
     const again = (await t.http().post('/v1/poses/studio').set(auth(a.token)).send({ personAssetId: up.id }).expect(201)).body;
@@ -100,6 +100,6 @@ describe('studio model photo on upload', () => {
     expect(twice).toEqual({ jobId: again.jobId, deduplicated: true });                  // while it is queued: the same
     const n = seen.length;
     await jobs.tick();
-    expect(seen.slice(n).map((x) => /name="seed"\r\n\r\n(\d+)/.exec(x)?.[1])).toEqual(['8', '8']);   // attempt 1
+    expect(seen.slice(n).map((x) => /name="seed"\r\n\r\n(\d+)/.exec(x)?.[1])).toEqual(['8']);   // attempt 1, one request
   });
 });

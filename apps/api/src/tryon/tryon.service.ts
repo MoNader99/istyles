@@ -11,6 +11,9 @@ import { env } from '../config/env.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 
 
+/** Which pieces a try-on renders first when an outfit holds more than the renderer takes. */
+const WEAR_ORDER = ['dresses', 'modestwear', 'tops', 'bottoms', 'outerwear', 'activewear', 'sleepwear', 'shoes', 'bags', 'accessories'];
+
 @Injectable()
 export class TryOnService implements OnModuleInit {
   constructor(
@@ -30,14 +33,24 @@ export class TryOnService implements OnModuleInit {
 
   async request(userId: string, b: { personAssetId: string; garmentItemIds: string[]; outfitId?: string; useMeasurements?: boolean; idempotencyKey: string }) {
     const max = this.ai.meta.maxGarments ?? 1;
-    if (!b.garmentItemIds.length || b.garmentItemIds.length > max) throw new BadRequestException(`This try-on takes 1 to ${max} piece(s)`);
+    if (!b.garmentItemIds.length || (max === 1 && b.garmentItemIds.length > 1)) throw new BadRequestException(`This try-on takes 1 to ${max} piece(s)`);
     const person = await this.assets.getOwned(userId, b.personAssetId);
     if (person.kind !== 'BODY_PHOTO_TRYON') throw new BadRequestException('personAssetId must be a BODY_PHOTO_TRYON upload');
-    const items = await this.db.wardrobeItem.findMany({ where: { userId, id: { in: b.garmentItemIds } }, include: { category: true } });
-    if (items.length !== new Set(b.garmentItemIds).size) throw new BadRequestException('One or more garments not found');
+    const found = await this.db.wardrobeItem.findMany({ where: { userId, id: { in: b.garmentItemIds } }, include: { category: true } });
+    if (found.length !== new Set(b.garmentItemIds).size) throw new BadRequestException('One or more garments not found');
+    // A whole outfit may hold more than the renderer takes (accessories, bags, perfume…): the pieces that shape the
+    // look are rendered, the rest are listed in notShown, never a failed request.
     const supported = this.ai.meta.tryOnCategories;
-    if (supported && items.some((i) => !supported.includes(i.category?.slug ?? '')))
-      throw new BadRequestException({ message: 'Try-on does not support this garment category yet', supportedCategories: supported });
+    const rank = (slug?: string) => { const i = WEAR_ORDER.indexOf(slug ?? ''); return i < 0 ? WEAR_ORDER.length : i; };
+    const order = new Map(b.garmentItemIds.map((id, i) => [id, i]));
+    const wearable = found.filter((i) => !supported || supported.includes(i.category?.slug ?? ''))
+      .sort((x, y) => rank(x.category?.slug) - rank(y.category?.slug) || order.get(x.id)! - order.get(y.id)!);
+    if (!wearable.length) throw new BadRequestException({ message: 'Try-on does not support this garment category yet', supportedCategories: supported });
+    const items = wearable.slice(0, max);
+    const shown = new Set(items.map((i) => i.id));
+    const notShown = found.filter((i) => !shown.has(i.id)).map((i) => ({ id: i.id, name: i.name,
+      reason: supported && !supported.includes(i.category?.slug ?? '') ? 'not supported by try-on yet' : `try-on shows up to ${max} pieces` }));
+    const garmentItemIds = b.garmentItemIds.filter((id) => shown.has(id));
     if (b.outfitId && !(await this.db.outfit.findFirst({ where: { id: b.outfitId, userId } }))) throw new NotFoundException('Outfit not found');
 
     const consentType = this.ai.meta.external ? 'BODY_PHOTO_EXTERNAL_AI' : 'BODY_PHOTO_PROCESSING_LOCAL';
@@ -50,7 +63,7 @@ export class TryOnService implements OnModuleInit {
       within: async (tx, j) => {
         const req = await tx.tryOnRequest.create({
           data: {
-            userId, personAssetId: person.id, garmentItemIds: b.garmentItemIds, outfitId: b.outfitId,
+            userId, personAssetId: person.id, garmentItemIds, outfitId: b.outfitId,
             useMeasurements: !!b.useMeasurements, provider: this.ai.meta.name, jobId: j.id,
           },
         });
@@ -58,7 +71,7 @@ export class TryOnService implements OnModuleInit {
       },
     });
     const req = await this.db.tryOnRequest.findUniqueOrThrow({ where: { jobId: job.id } });
-    return { requestId: req.id, jobId: job.id, deduplicated: !created };
+    return { requestId: req.id, jobId: job.id, deduplicated: !created, notShown };
   }
 
   private async run(userId: string, requestId: string, signal: AbortSignal) {

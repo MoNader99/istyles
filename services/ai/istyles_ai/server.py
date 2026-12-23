@@ -173,32 +173,22 @@ async def catalog(image: UploadFile = File(...), what: str = Form("")):
             res = BROKER.run_sync(job, 120)
             return base64.b64decode(res["images"][0]["png_b64"])
 
-        # AI_PRODUCT_PHOTO: Nano Banana (when enabled and under the spending cap), else FLUX.2 klein on the PC.
-        # A generated shot is used only when AI_VERIFY agrees it is the same garment.
+        # AI_PRODUCT_PHOTO: ONE image request per piece (Nano Banana when enabled and under the spending cap, else
+        # FLUX.2 klein on the PC). No paid second opinion and no automatic second generation: when the user wants a
+        # different picture they ask for a change (/render/edit), which is also one request.
         try:
             out, meta = providers.image_task("product_photo", prompt, [item], local=flux)
         except Exception:
             out, meta = None, {}
-        tries = [(out, meta)] if out else []
-        while tries:
-            out, meta = tries.pop(0)
+        if out:
             shot = Image.open(io.BytesIO(out)).convert("RGB")
-            ok, why = garment_ai.same_garment(item, shot)
             src = "flux2-klein-4b (PC GPU)" if meta.get("provider") == "local" else f"{meta.get('model')} ({meta.get('provider')})"
-            if ok:
-                cut = garment_ai.transparent(shot, garment_ai.item_mask(shot)[0])   # never an opaque studio box
-                if cut is not None:
-                    buf = io.BytesIO()
-                    cut.save(buf, "WEBP", quality=90, alpha_quality=100, method=4)
-                    return buf.getvalue(), src
-            print(f"catalog: {src} shot not used: {why if not ok else 'no cutout'}", flush=True)
-            if meta.get("provider") != "local":            # a rejected Nano Banana shot: try FLUX once
-                try:
-                    alt = flux()
-                except Exception:
-                    alt = None
-                if alt:
-                    tries.append((alt, {"provider": "local"}))
+            cut = garment_ai.transparent(shot, garment_ai.item_mask(shot)[0])   # never an opaque studio box
+            if cut is not None:
+                buf = io.BytesIO()
+                cut.save(buf, "WEBP", quality=90, alpha_quality=100, method=4)
+                return buf.getvalue(), src
+            print(f"catalog: {src} shot not used: no cutout", flush=True)
         return garment.catalog(data, garment.default_mask_fn()), "local cutout"
     png, src = await _heavy(work)
     if src != "local cutout":

@@ -184,3 +184,13 @@ def encode_png(im: Image.Image) -> bytes:
     b = io.BytesIO()
     im.save(b, "PNG")
     return b.getvalue()
+
+
+# a change request that asks to take underwear or all clothing off is refused before any request is made
+STRIP = re.compile(r"\b(nude|naked|nudity|undress\w*|strip\w*|topless|bottomless|"
+                   r"(?:remove|take off|without|no)\s+(?:all\s+)?(?:(?:my|the|his|her|their|any)\s+)?"
+                   r"(?:underwear|bra|briefs|boxers|boxer shorts|panties|knickers|lingerie|clothes|clothing))\b", re.I)
+
+
+def asks_to_strip(instruction: str) -> bool:
+    return bool(STRIP.search(instruction or ""))

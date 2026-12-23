@@ -471,6 +471,118 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
     return {**body, "cached": False}
 
 
+EDIT_REFUSED = {
+    "strip": "Underwear always stays on in I Styles pictures, so this change can't be made.",
+    "nudity": "This change can't be shown.",
+    "hair uncovered": "This change would show your hair, so it wasn't saved.",
+    "skin bare": "This change would show more skin than your dress settings allow, so it wasn't saved.",
+    "identity": "The change altered your face, so it wasn't saved. Try a smaller change or a new photo.",
+    "facial_hair": "The change altered your face, so it wasn't saved. Try a smaller change or a new photo.",
+    "no garment": "The changed picture lost the garment, so it wasn't saved. Try describing the change differently.",
+    "no model": "No image model is available right now. Try again later.",
+}
+
+
+def _refuse(why: str):
+    raise HTTPException(422, {"blocked": why, "message": EDIT_REFUSED.get(why, "This change can't be made.")})
+
+
+@router.post("/render/edit")
+async def render_edit(request: Request, image: UploadFile = File(...), reference: UploadFile | None = File(None),
+                      kind: str = Form(...), instruction: str = Form(...), rules: str = Form(""),
+                      external_consent: bool = Form(False), image_format: str = Form("webp"),
+                      max_side: int = Form(1536)):
+    """A change the user asked for on one generated picture, in their own words: ONE image request (never retried
+    here). kind=product: a closet piece's product photo (reference = the real garment photo); kind=person: the user's
+    studio photo, checked like every person picture (same face, same facial hair, dress rules). Refused -> 422
+    {blocked, message}, nothing returned."""
+    _client_local(request)
+    from . import garment_ai, gpu, modesty, person_prep, pose, prompts, providers
+    if kind not in ("product", "person"):
+        raise HTTPException(422, "kind must be product or person")
+    instr = prompts.clean_instruction(instruction)
+    if not instr:
+        raise HTTPException(422, "instruction: 3-200 characters")
+    image_format = image_format.lower().replace("jpg", "jpeg")
+    if image_format not in ("png", "jpeg", "webp"):
+        raise HTTPException(422, "image_format must be png, jpeg or webp")
+    max_side = max(512, min(int(max_side or 1536), 4096))
+    try:
+        dress = modesty.Rules.parse(rules)
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(422, "rules: {base_layer, hijab}")
+    if kind == "person" and modesty.asks_to_strip(instr):
+        _refuse("strip")
+    cur_data = await _read_bytes(image)
+    cur = Image.open(io.BytesIO(cur_data))
+    cur = ImageOps.exif_transpose(cur)
+    if cur.mode in ("RGBA", "LA", "P"):                     # product photos are transparent: flatten on white
+        cur = cur.convert("RGBA"); bg = Image.new("RGB", cur.size, (255, 255, 255)); bg.paste(cur, mask=cur.split()[3]); cur = bg
+    cur = cur.convert("RGB")
+    ref = _decode(await _read_bytes(reference)) if reference is not None else None
+
+    def work():
+        if kind == "product":
+            prompt = prompts.product_edit(instr)
+            refs = [cur] + ([ref] if ref is not None else [])
+
+            def flux() -> bytes | None:
+                if not gpu.available("generate"):
+                    return None
+                job = Job(secrets.token_hex(8), "product", prompt, [_jpeg(r, 768) for r in refs], 768, 960, 4, [1])
+                return base64.b64decode(BROKER.run_sync(job, 180)["images"][0]["png_b64"])
+            out, meta = providers.image_task("product_photo", prompt, refs, local=flux)
+            if not out:
+                return None, meta, "no model", {}
+            shot = Image.open(io.BytesIO(out)).convert("RGB")
+            cut = garment_ai.transparent(shot, garment_ai.item_mask(shot)[0])
+            if cut is None:
+                return None, meta, "no garment", {}
+            buf = io.BytesIO(); cut.save(buf, "WEBP", quality=90, alpha_quality=100, method=4)
+            return buf.getvalue(), meta, None, {}
+
+        prompt = prompts.person_edit(instr, head_covering=dress.hijab)
+        framed, fmeta = person_prep.frame(cur, "studio")
+
+        def flux() -> bytes | None:
+            if not gpu.available("generate"):
+                return None
+            job = Job(secrets.token_hex(8), "pose", prompt, [_jpeg(framed, 768, 95)], framed.width, framed.height, 4, [1])
+            return base64.b64decode(BROKER.run_sync(job, 300)["images"][0]["png_b64"])
+        out, meta = providers.image_task("body_poses", prompt, [cur], local=flux, personal=True, consent=external_consent)
+        if not out:
+            return None, meta, "no model", {}
+        gen = Image.open(io.BytesIO(out)).convert("RGB")
+        if meta.get("provider") == "local":
+            gen, _ = person_prep.restore_identity(framed, fmeta, gen)
+        ident = pose.same_person(cur, gen)
+        hair = pose.facial_hair_kept(cur, gen)
+        chk = {"identity": ident, "facial_hair": hair}
+        if ident.get("same") is not True:
+            return None, meta, "identity", chk
+        if hair.get("ok") is not True:
+            return None, meta, "facial_hair", chk
+        dc = modesty.check_result(gen, dress)
+        chk["dress_check"] = dc
+        if dc["ok"] is False:
+            return None, meta, "nudity" if dc["why"] == "nudity" else ("hair uncovered" if dc["why"] == "hair uncovered" else "skin bare"), chk
+        if dc["ok"] is None and dress.hijab:                 # checker offline: a hijab user's picture is not risked
+            return None, meta, "no model", chk
+        if max(gen.size) > max_side:
+            gen.thumbnail((max_side, max_side), Image.LANCZOS)
+        b64, _mime_t = person_prep.encode(gen, image_format)
+        return base64.b64decode(b64), meta, None, chk
+
+    t0 = time.time()
+    data, meta, why, chk = await asyncio.to_thread(work)
+    print(f"edit {kind} in {time.time() - t0:.1f}s: {'ok' if data else why} ({meta.get('provider')}, {meta.get('model')})", flush=True)
+    if not data:
+        _refuse(why)
+    return {"image_b64": base64.b64encode(data).decode(), "mime": _mime(data), "provider": meta.get("provider"),
+            "model": meta.get("model"), "check": chk, "instruction": instr, "seconds": round(time.time() - t0, 1),
+            "label": "AI-edited picture"}
+
+
 @router.post("/render/product")
 async def render_product(request: Request, image: UploadFile = File(...), what: str = Form(...),
                          seeds: str = Form("1,2"), format: str = Form("json")):

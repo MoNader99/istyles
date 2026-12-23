@@ -38,8 +38,8 @@ function whyRejected(x?: AiRejected): string {
 
 interface AiPose { id: string; label: string; image_b64?: string; provider?: string; model?: string; check?: { identity?: { score?: number } } }
 
-/** The studio look, in order of preference (the first one that passes the checks is used). */
-const STUDIO_POSES = ['hands_in_pockets', 'front_relaxed'] as const;
+/** The studio look: ONE request per photo (no automatic second pose); the user can ask for a change instead. */
+const STUDIO_POSES = ['hands_in_pockets'] as const;
 const AI_TIMEOUT_MS = 540_000;      // 4-5 poses on the home GPU (~70 s measured) with room for a cold model load
 const KEEP_UNSAVED_MS = 24 * 3600_000;
 
@@ -101,7 +101,6 @@ export class PosesService implements OnModuleInit {
     const person = await this.assets.readOwned(userId, p.personAssetId).catch(() => { throw new PermanentJobError('photo deleted'); });
     if (person.asset.kind !== 'BODY_PHOTO_TRYON') throw new PermanentJobError('photo is no longer a try-on photo');
     const t0 = Date.now();
-    // one pose at a time, in order of preference: the fallback costs GPU time only when the first one fails its checks
     let best: AiPose | undefined;
     const rejected: string[] = [];
     const reasons: { pose: string; reason: string }[] = [];

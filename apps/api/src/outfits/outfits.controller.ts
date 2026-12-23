@@ -11,7 +11,7 @@ const OutfitBody = z.object({
   season: z.string().max(20).nullable().optional(),
   notes: z.string().max(1000).nullable().optional(),
   isFavorite: z.boolean().optional(),
-  itemIds: z.array(z.string().uuid()).min(1).max(12),
+  itemIds: z.array(z.string().uuid()).min(1).max(30),   // accessories, bags, perfume…: an outfit shows every piece
 }).strict();
 const OutfitPatch = OutfitBody.partial().strict();
 const LookBody = z.object({

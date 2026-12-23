@@ -304,6 +304,7 @@ enum JobType {
   RECOMMEND
   POSE_SUGGEST
   STUDIO_MODEL
+  IMAGE_EDIT
 }
 
 enum JobStatus {

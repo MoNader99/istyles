@@ -7,7 +7,7 @@ import { TryOnService } from './tryon.service.js';
 
 const Req = z.object({
   personAssetId: z.string().uuid(),
-  garmentItemIds: z.array(z.string().uuid()).min(1).max(6), // a whole outfit; the provider may allow fewer
+  garmentItemIds: z.array(z.string().uuid()).min(1).max(30), // a whole outfit; pieces past what the renderer takes are listed in notShown
   outfitId: z.string().uuid().optional(),
   useMeasurements: z.boolean().optional(),
   idempotencyKey: z.string().min(8).max(100), // client-generated per user action

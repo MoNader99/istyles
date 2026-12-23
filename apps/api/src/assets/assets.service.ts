@@ -112,7 +112,8 @@ export class AssetsService {
   }
 
   /** Crypto-shred: drop ciphertext and the wrapped data key; keep a tombstone row. */
-  async deleteOwned(userId: string, id: string) {
+  /** keepSource: replacing an AI studio photo with a changed version keeps the hidden upload it was made from. */
+  async deleteOwned(userId: string, id: string, opts: { keepSource?: boolean } = {}) {
     const a = await this.getOwned(userId, id);
     this.forgetThumbs(a.id);
     await this.storage.delete(a.storageKey);
@@ -121,7 +122,7 @@ export class AssetsService {
       data: { status: 'DELETED', deletedAt: new Date(), wrappedKey: new Uint8Array(0) },
     });
     // an AI studio photo goes with the hidden upload it was made from
-    if (a.sourceAssetId) {
+    if (a.sourceAssetId && !opts.keepSource) {
       const src = await this.db.asset.findFirst({ where: { id: a.sourceAssetId, userId, status: 'ACTIVE' }, select: { id: true } });
       if (src) await this.deleteOwned(userId, src.id);
     }

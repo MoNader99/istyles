@@ -243,7 +243,7 @@ describe('core flows', () => {
       expect(denied.body.consentType).toBe('BODY_PHOTO_PROCESSING_LOCAL');
       await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
 
-      await t.http().post('/v1/tryon').set(auth(a.token)).send({ ...body, garmentItemIds: Array(7).fill(garment.item.id) }).expect(400); // at most 6 pieces
+      await t.http().post('/v1/tryon').set(auth(a.token)).send({ ...body, garmentItemIds: Array(31).fill(garment.item.id) }).expect(400); // at most 30 pieces in an outfit
       await t.http().post('/v1/tryon').set(auth(a.token)).send({ ...body, garmentItemIds: [] }).expect(400);
       void garment2;
       await t.http().post('/v1/tryon').set(auth(b.token)).send(body).expect(404); // B can't use A's photo
@@ -271,6 +271,27 @@ describe('core flows', () => {
       await t.http().get(`/v1/assets/${res.results[0].assetId}/content`).set(auth(b.token)).expect(404);
       await t.http().post('/v1/looks').set(auth(a.token)).send({ tryOnResultId: res.results[0].id }).expect(201);
       await t.http().post('/v1/looks').set(auth(b.token)).send({ tryOnResultId: res.results[0].id }).expect(404);
+    });
+
+    it('a whole outfit with more pieces than the renderer takes: renders the main pieces, lists the rest, never fails', async () => {
+      const a = await newUser(t.app);
+      await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
+      const acc = [];
+      for (let k = 0; k < 6; k++) acc.push((await addItem(a.token, { r: 10 * k, g: 90, b: 40 }, { categorySlug: 'accessories' })).item.id);
+      const bag = (await addItem(a.token, { r: 5, g: 5, b: 200 }, { categorySlug: 'bags' })).item.id;
+      const top = (await addItem(a.token, { r: 200, g: 5, b: 5 }, { categorySlug: 'tops' })).item.id;
+      const bottom = (await addItem(a.token, { r: 5, g: 200, b: 5 }, { categorySlug: 'bottoms' })).item.id;
+      await jobs.tick(9);
+      const person = (await t.http().post('/v1/assets?kind=BODY_PHOTO_TRYON').set(auth(a.token)).attach('file', await testJpeg({ r: 170, g: 150, b: 130 }, 300, 400), 'me.jpg').expect(201)).body.id;
+      const all = [...acc, bag, top, bottom];                                   // 9 pieces, accessories first
+      const r = (await t.http().post('/v1/tryon').set(auth(a.token)).send({ personAssetId: person, garmentItemIds: all, idempotencyKey: 'outfit-nine-01' }).expect(201)).body;
+      expect(r.notShown).toHaveLength(3);
+      expect(r.notShown.every((x: { reason: string }) => x.reason === 'try-on shows up to 6 pieces')).toBe(true);
+      const req = await t.db.tryOnRequest.findUniqueOrThrow({ where: { id: r.requestId } });
+      expect(req.garmentItemIds).toHaveLength(6);
+      expect(req.garmentItemIds).toEqual(expect.arrayContaining([top, bottom, bag]));  // the look comes first
+      await jobs.tick();
+      expect((await t.http().get(`/v1/tryon/${r.requestId}`).set(auth(a.token)).expect(200)).body.status).toBe('COMPLETED');
     });
 
     it('local provider: rejects unsupported categories before charging, sends one garment over loopback, labels real output, refunds on failure', async () => {

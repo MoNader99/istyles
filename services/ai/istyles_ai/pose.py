@@ -268,12 +268,8 @@ DEFAULT_POSES = ("front_relaxed", "three_quarter", "hands_in_pockets", "walking"
 def pose_prompt(pose_id: str) -> str:
     # Never name facial features the photo may not have (an earlier "beard" here put beards on women): the face is
     # copied from image 1, and check_suggestion() rejects a result whose lower face differs from the photo.
-    return ("Image 1 shows a person. Show this exact same person: identical face, hairstyle, skin tone, body "
-            "shape and height, wearing exactly the same clothes and shoes with the same colours, fit and details. "
-            f"Change only the pose: {POSES[pose_id]['words']}. Head held straight and upright, face looking directly "
-            "into the camera. Full body from head to feet in frame, the same plain "
-            "studio background and soft lighting, photorealistic, sharp. Do not change the face, the clothes or "
-            "the colours. No text, no watermark.")
+    from . import prompts       # one standard form for every image prompt
+    return prompts.person(f"Change only the pose: {POSES[pose_id]['words']}")
 
 
 def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str) -> dict:

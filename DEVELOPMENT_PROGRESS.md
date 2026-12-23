@@ -124,3 +124,20 @@
   gets a new FLUX seed (`/render/poses` `seed`). Yasmine's be52420d: attempt 2 rejected on pose (feet cut,
   hands at hips; identity 0.87), attempt 3 passed (17f52748, identity 0.847, checked by eye).
 - Tests: AI 99 passed, 1 skipped; API unit 19, e2e 42 (new `dress-rules.e2e-spec.ts`), tsc clean.
+
+## 2026-12-23 — One request per picture; user-asked picture changes; whole-outfit try-on requests
+- Prompts: `services/ai/istyles_ai/prompts.py` holds every image prompt in one form (subject, keep, change, frame,
+  finish); product, pose/studio and edit prompts use it.
+- One paid request per picture: product photos no longer make a paid "same garment" check or a second generation;
+  the studio photo tries one pose. Gemini spend before this: $4.92 (mostly Nano Banana product photos for 135 pieces).
+- Picture changes: `/v1/changes/item/:itemId` and `/v1/changes/photo/:assetId` (GET status, POST {instruction});
+  `/render/edit` makes one request, person changes keep face/facial-hair/dress checks, requests to remove underwear are
+  refused before any request. Limits per picture: free 2, plus 5, pro 10 (founder = 10); a tip after 3 changes.
+  Failed changes don't count. Migration `20261223230000_image_edit` (enum value; backup `dev-before-image-edit.dump`).
+  Real check: product change "deep navy blue" via Nano Banana, 11.5 s, clean.
+- Try-on accepts a whole outfit (≤30 pieces): renders the 6 that shape the look, returns `notShown` (fixes
+  "Validation failed" on Yasmine's 7-piece outfit). Outfits hold up to 30 items.
+- Known bad: FASHN try-on of Date Night (skirt pasted over trousers, boots skipped, trench cut short, pose unchanged).
+  FASHN is a per-garment inpainter: no shoes, no silhouette or pose change. Decision pending with the founder:
+  FLUX whole-outfit re-render (free) or Nano Banana try-on (paid, consent) for outfits FASHN can't do.
+- Tests: AI 107 passed, 1 skipped; API unit 19, e2e 45, tsc clean.

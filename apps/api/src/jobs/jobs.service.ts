@@ -19,7 +19,7 @@ export interface EnqueueInput {
   within?: (tx: Prisma.TransactionClient, job: AiJob) => Promise<void>;
 }
 
-const CREDIT_OF: Record<JobType, CreditKind> = { GARMENT_PROCESS: 'GARMENT_JOB', TRYON: 'TRYON', RECOMMEND: 'AI_REQUEST', POSE_SUGGEST: 'AI_REQUEST', STUDIO_MODEL: 'AI_REQUEST' };
+const CREDIT_OF: Record<JobType, CreditKind> = { GARMENT_PROCESS: 'GARMENT_JOB', TRYON: 'TRYON', RECOMMEND: 'AI_REQUEST', POSE_SUGGEST: 'AI_REQUEST', STUDIO_MODEL: 'AI_REQUEST', IMAGE_EDIT: 'AI_REQUEST' };
 const GRACE_MS = 15_000;
 
 /**

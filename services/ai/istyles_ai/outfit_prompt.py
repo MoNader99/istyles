@@ -140,8 +140,5 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
 
 
 def product(what: str) -> str:
-    return (f"Professional e-commerce product photo of this exact {what}, shown alone, laid perfectly flat and neatly "
-            "pressed, front view, centred, the whole garment in frame with even margins, on a plain warm off-white "
-            "seamless studio background, soft even lighting, soft natural shadow. Keep the garment identical to the "
-            "photo: the same colour, fabric texture, pattern, stitching, buttons, labels and proportions. Remove "
-            "everything that is not this garment. Photorealistic, sharp, no text, no watermark.")
+    from . import prompts       # one standard form for every image prompt
+    return prompts.product(what)
