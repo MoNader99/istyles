@@ -39,7 +39,7 @@ async def analyze(image: UploadFile = File(...)):
 async def catalog(image: UploadFile = File(...)):
     data = await read(image)
     async with _sem:
-        png = await asyncio.to_thread(garment.catalog, data)
+        png = await asyncio.to_thread(garment.catalog, data, garment.default_mask_fn())
     return Response(png, media_type="image/png")
 
 

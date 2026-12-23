@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AssetsService } from '../assets/assets.service.js';
 import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
 import { ConsentService } from '../consent/consent.service.js';
-import { AI_PROVIDER, FIT_DISCLAIMER, MOCK_DISCLAIMER, type AiProvider } from '../ai/provider.js';
+import { TRYON_PROVIDER, FIT_DISCLAIMER, MOCK_DISCLAIMER, type AiProvider } from '../ai/provider.js';
 import { decryptJson } from '../common/crypto.js';
 import { sanitizeImage } from '../assets/image-sanitizer.js';
 import { env } from '../config/env.js';
@@ -18,7 +18,7 @@ export class TryOnService implements OnModuleInit {
     private readonly assets: AssetsService,
     private readonly jobs: JobsService,
     private readonly consent: ConsentService,
-    @Inject(AI_PROVIDER) private readonly ai: AiProvider,
+    @Inject(TRYON_PROVIDER) private readonly ai: AiProvider,
   ) {}
 
   onModuleInit() {

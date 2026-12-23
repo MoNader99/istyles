@@ -27,12 +27,20 @@ def test_analyze_tall_red_is_dress():
     r = c.post("/garment/analyze", files={"image": ("x.jpg", b.getvalue(), "image/jpeg")}).json()
     assert r["colors"][0] == "red" and r["category"] == "dresses"
 
-def test_catalog_is_square_png_with_neutral_background():
+def test_catalog_is_tight_transparent_png(monkeypatch):
+    monkeypatch.setenv("ISTYLES_CUTOUT", "heuristic")  # fast path; BiRefNet covered by the slow test below
     r = c.post("/garment/catalog", files={"image": ("x.jpg", synthetic_shirt(), "image/jpeg")})
     img = Image.open(io.BytesIO(r.content))
-    assert img.format == "PNG" and img.size == (1024, 1024)
-    assert img.getpixel((5, 5)) == (245, 245, 245)
-    assert img.getpixel((512, 512))[2] > img.getpixel((512, 512))[0]  # navy center preserved
+    assert img.format == "PNG" and max(img.size) == 1024 and img.mode == "RGBA"
+    assert img.getpixel((5, 5))[3] == 0  # background removed
+    assert img.size[0] > img.size[1]  # T-shape shirt is wider than tall: cropped to the piece, not padded to a square
+    px = img.getpixel((img.width // 2, img.height // 2))
+    assert px[3] == 255 and px[2] > px[0]  # navy centre kept, opaque
+
+def test_catalog_opaque_option_keeps_neutral_background():
+    from istyles_ai import garment
+    img = Image.open(io.BytesIO(garment.catalog(synthetic_shirt(), transparent=False)))
+    assert img.mode == "RGB" and img.getpixel((5, 5)) == (245, 245, 245)
 
 def test_rejects_oversize():
     r = c.post("/garment/analyze", files={"image": ("x.jpg", b"0" * (15 * 1024 * 1024 + 2), "image/jpeg")})

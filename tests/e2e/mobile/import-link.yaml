@@ -3,8 +3,11 @@
 appId: com.istyles.dev
 ---
 - runFlow: _login.yaml
+- tapOn: "Closet"
 - tapOn:
-    id: "nav-/wardrobe/import"
+    id: "closet-add"
+- tapOn:
+    id: "add-link"
 - tapOn:
     id: "import-url"
 - inputText: "http://127.0.0.1:3000/health"
@@ -22,6 +25,6 @@ appId: com.istyles.dev
 - tapOn:
     id: "import-fetch"
 - extendedWaitUntil:
-    visible: "Could not import from this link.*"
+    visible: "We couldn.t read this page.*"
     timeout: 20000
 - assertVisible: "Add from image instead"

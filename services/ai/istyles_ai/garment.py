@@ -2,6 +2,7 @@
 Background removal is pluggable: BiRefNet (MIT) when adopted, otherwise border-color keying fallback."""
 from __future__ import annotations
 import io
+import os
 import numpy as np
 from PIL import Image
 
@@ -77,19 +78,42 @@ def analyze(data: bytes) -> dict:
     }
 
 
-def catalog(data: bytes, mask_fn=None) -> bytes:
-    """Cut out garment, center on neutral 1024 canvas with consistent margins. Returns PNG."""
+_seg = None
+
+
+def birefnet_mask(img: Image.Image) -> np.ndarray:
+    """Soft BiRefNet mask (0..1). Loaded lazily, once; cleaned to the main garment."""
+    global _seg
+    from . import cutout, studio
+    if _seg is None:
+        _seg = cutout.build()
+    return np.asarray(studio.clean_mask(cutout.mask(_seg, img))).astype(np.float32) / 255.0
+
+
+def default_mask_fn():
+    """BiRefNet when its reviewed local weights exist and not disabled; else the border-colour heuristic."""
+    from . import cutout
+    if os.environ.get("ISTYLES_CUTOUT", "birefnet") == "birefnet" and os.path.exists(os.path.join(cutout.DIR, "config.json")):
+        return birefnet_mask
+    return None
+
+
+def catalog(data: bytes, mask_fn=None, transparent: bool = True) -> bytes:
+    """Cut out the garment and crop tightly (long side 1024, small even margin). PNG; transparent by default."""
     img = load(data)
     img.thumbnail((1600, 1600))
     mask = mask_fn(img) if mask_fn else border_mask(img)
-    alpha = Image.fromarray((mask * 255).astype(np.uint8))
+    alpha = Image.fromarray((np.clip(mask, 0, 1) * 255).astype(np.uint8))
     rgba = img.copy()
     rgba.putalpha(alpha)
-    bbox = alpha.getbbox() or (0, 0, img.width, img.height)
+    bbox = alpha.point(lambda v: 255 if v > 24 else 0).getbbox() or (0, 0, img.width, img.height)
     cut = rgba.crop(bbox)
-    cut.thumbnail((880, 880))
-    canvas = Image.new("RGBA", (1024, 1024), (245, 245, 245, 255))
-    canvas.alpha_composite(cut, ((1024 - cut.width) // 2, (1024 - cut.height) // 2))
+    # Tight crop: long side 1024, ~3% breathing room, so the piece fills tiles and boards instead of floating in a square.
+    k = 994 / max(cut.size)
+    cut = cut.resize((max(1, round(cut.width * k)), max(1, round(cut.height * k))), Image.LANCZOS)
+    pad = 15
+    canvas = Image.new("RGBA", (cut.width + pad * 2, cut.height + pad * 2), (245, 245, 245, 0 if transparent else 255))
+    canvas.alpha_composite(cut, (pad, pad))
     out = io.BytesIO()
-    canvas.convert("RGB").save(out, "PNG", optimize=True)
+    (canvas if transparent else canvas.convert("RGB")).save(out, "PNG", optimize=True)
     return out.getvalue()

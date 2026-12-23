@@ -42,7 +42,8 @@
           "cameraPermission": "I Styles uses the camera to photograph garments and you for try-on.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-font"
     ],
     "scheme": "istyles"
   }

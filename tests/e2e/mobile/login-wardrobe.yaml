@@ -3,16 +3,15 @@
 appId: com.istyles.dev
 ---
 - runFlow: _login.yaml
-- tapOn:
-    id: "nav-/wardrobe"
+- tapOn: "Closet"
 - extendedWaitUntil:
-    visible: "Favorites"
+    visible: "Favourites"
     timeout: 15000
 - runFlow:
     when:
       true: ${EXPECT_EMPTY == 'true'}
     commands:
-      - assertVisible: "No items yet."
+      - assertVisible: "Your closet is empty"
 - runFlow:
     when:
       true: ${EXPECT_EMPTY != 'true'}
@@ -21,4 +20,4 @@ appId: com.istyles.dev
           visible:
             id: "item-.*"
           timeout: 15000
-      - assertNotVisible: "No items yet."
+      - assertNotVisible: "Your closet is empty"

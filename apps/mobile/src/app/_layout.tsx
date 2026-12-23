@@ -1,40 +1,49 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
+import { useEffect } from 'react';
+import { useFonts, PlusJakartaSans_300Light, PlusJakartaSans_400Regular, PlusJakartaSans_500Medium, PlusJakartaSans_600SemiBold, PlusJakartaSans_700Bold, PlusJakartaSans_800ExtraBold } from '@expo-google-fonts/plus-jakarta-sans';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../core/session';
+import { useTheme } from '../ui/theme';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5_000 } } });
 
 function Nav() {
   const { ready, signedIn } = useSession();
-  if (!ready) return null;
+  const t = useTheme();
+  const [fontsReady] = useFonts({ PJS_300: PlusJakartaSans_300Light, PJS_400: PlusJakartaSans_400Regular, PJS_500: PlusJakartaSans_500Medium, PJS_600: PlusJakartaSans_600SemiBold, PJS_700: PlusJakartaSans_700Bold, PJS_800: PlusJakartaSans_800ExtraBold });
+  useEffect(() => { void SystemUI.setBackgroundColorAsync(t.bg); }, [t.bg]);
+  if (!ready || !fontsReady) return null;
+  const sheet = { presentation: 'formSheet' as const, sheetGrabberVisible: true, sheetCornerRadius: 28, headerShown: false, contentStyle: { backgroundColor: t.bg } };
   return (
-    <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
-      <Stack.Protected guard={!signedIn}>
-        <Stack.Screen name="login" options={{ title: 'Sign in' }} />
-      </Stack.Protected>
-      <Stack.Protected guard={signedIn}>
-        <Stack.Screen name="index" options={{ title: 'I Styles (test build)' }} />
-        <Stack.Screen name="profile" options={{ title: 'Profile & body setup' }} />
-        <Stack.Screen name="wardrobe/index" options={{ title: 'Wardrobe' }} />
-        <Stack.Screen name="wardrobe/add" options={{ title: 'Add item' }} />
-        <Stack.Screen name="wardrobe/import" options={{ title: 'Import from link' }} />
-        <Stack.Screen name="wardrobe/[id]" options={{ title: 'Item' }} />
-        <Stack.Screen name="outfits" options={{ title: 'Outfits' }} />
-        <Stack.Screen name="recommendations" options={{ title: 'Stylist suggestions' }} />
-        <Stack.Screen name="tryon" options={{ title: 'Virtual try-on' }} />
-        <Stack.Screen name="settings" options={{ title: 'Settings' }} />
-      </Stack.Protected>
-    </Stack>
+    <>
+      <StatusBar style={t.statusBar} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}>
+        <Stack.Protected guard={!signedIn}>
+          <Stack.Screen name="login" options={{ animation: 'fade' }} />
+        </Stack.Protected>
+        <Stack.Protected guard={signedIn}>
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="add" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
+          <Stack.Screen name="import" options={{ ...sheet, sheetAllowedDetents: [0.7, 1] }} />
+          <Stack.Screen name="outfit" options={{ presentation: 'modal', headerShown: false, contentStyle: { backgroundColor: t.bg } }} />
+        </Stack.Protected>
+      </Stack>
+    </>
   );
 }
 
 export default function Root() {
   return (
-    <SafeAreaProvider>
-      <QueryClientProvider client={qc}>
-        <SessionProvider><Nav /></SessionProvider>
-      </QueryClientProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <QueryClientProvider client={qc}>
+          <SessionProvider><Nav /></SessionProvider>
+        </QueryClientProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

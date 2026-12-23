@@ -1,12 +1,20 @@
 import { Global, Module } from '@nestjs/common';
-import { AI_PROVIDER } from './provider.js';
+import { AI_PROVIDER, TRYON_PROVIDER, type AiProvider } from './provider.js';
 import { MockAiProvider } from './mock.provider.js';
 import { LocalAiProvider } from './local.provider.js';
 import { env } from '../config/env.js';
 
+const make = (k: 'mock' | 'local'): AiProvider => (k === 'local' ? new LocalAiProvider() : new MockAiProvider());
+
 @Global()
 @Module({
-  providers: [{ provide: AI_PROVIDER, useFactory: () => (env().AI_PROVIDER === 'local' ? new LocalAiProvider() : new MockAiProvider()) }],
-  exports: [AI_PROVIDER],
+  providers: [
+    { provide: AI_PROVIDER, useFactory: () => make(env().AI_PROVIDER) },
+    { provide: TRYON_PROVIDER, inject: [AI_PROVIDER], useFactory: (ai: AiProvider) => {
+      const want = env().AI_TRYON_PROVIDER ?? env().AI_PROVIDER;
+      return want === env().AI_PROVIDER ? ai : make(want);
+    } },
+  ],
+  exports: [AI_PROVIDER, TRYON_PROVIDER],
 })
 export class AiModule {}

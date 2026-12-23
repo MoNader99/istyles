@@ -1,4 +1,4 @@
-# Subflow: fresh app state, sign in with ${EMAIL}/${PASSWORD}, land on home. Includes a cold restart.
+# Subflow: fresh app state, sign in with ${EMAIL}/${PASSWORD}, land on Today. Includes a cold restart.
 appId: com.istyles.dev
 ---
 # Fresh state. On Android, scripts/e2e-mobile.sh clears app data itself and re-writes the dev-server address
@@ -25,11 +25,12 @@ appId: com.istyles.dev
 - tapOn:
     id: "password"
 - inputText: ${PASSWORD}
-- hideKeyboard
+- hideKeyboard:  # iPad's software keyboard sometimes refuses programmatic dismissal; the button stays reachable
+    optional: true
 - tapOn:
     id: "submit"
-- extendedWaitUntil:  # home screen, or iOS's "Save Password?" sheet covering it (may hide the tree on iPad)
-    visible: "Hello.*|Not Now"
+- extendedWaitUntil:  # Today screen, or iOS's "Save Password?" sheet covering it (may hide the tree on iPad)
+    visible: "Dress me for.*|Not Now"
     timeout: 20000
     optional: true
 - waitForAnimationToEnd:
@@ -39,5 +40,6 @@ appId: com.istyles.dev
 - stopApp
 - launchApp
 - extendedWaitUntil:
-    visible: "Hello.*"
+    visible:
+      id: "today-add"
     timeout: 30000
