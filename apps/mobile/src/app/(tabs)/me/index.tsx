@@ -59,7 +59,7 @@ export default function Me() {
         {quota.data.map((q) => <ListRow key={q.kind} title={pretty(q.kind)} right={<View style={{ alignItems: 'flex-end', gap: 4 }}><Txt v="footnote" color={t.text2}>{q.used} of {q.limit}</Txt><Meter used={q.used} limit={q.limit} /></View>} />)}
       </Section>}
 
-      <Section title="Privacy" footer="No outside AI service is connected in this build. Turning a switch off withdraws consent from now on.">
+      <Section title="Privacy" footer="Photos of clothes may go to Claude (Anthropic) or Gemini (Google) to be recognised. Photos of you stay on your Mac and home PC unless you turn on outside AI for them. Turning a switch off withdraws consent from now on.">
         <ListRow icon="lock.shield.fill" iconBg="#5E7F4E" title="Private try-on" subtitle="Process body photos on this Mac" right={<Toggle label="Private try-on" value={consent('BODY_PHOTO_PROCESSING_LOCAL')} onChange={(v) => setConsent('BODY_PHOTO_PROCESSING_LOCAL', v)} />} />
         <ListRow icon="person.crop.square.badge.camera" iconBg={palette.sage} title="Outside AI for body photos" subtitle="Off by default" right={<Toggle label="Outside AI for body photos" value={consent('BODY_PHOTO_EXTERNAL_AI')} onChange={(v) => setConsent('BODY_PHOTO_EXTERNAL_AI', v)} />} />
         <ListRow icon="tshirt.fill" iconBg={palette.blush} title="Outside AI for pieces" subtitle="Clothing photos only" right={<Toggle label="Outside AI for pieces" value={consent('GARMENT_EXTERNAL_AI')} onChange={(v) => setConsent('GARMENT_EXTERNAL_AI', v)} />} />

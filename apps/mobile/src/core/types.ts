@@ -19,7 +19,13 @@ export interface Piece { id: string; name: string; processedAssetId?: string | n
 export interface TryOnEntry extends TryOnRequest { personAssetId: string; garmentItemIds: string[]; outfitId?: string | null; outfitName?: string | null; createdAt: string; archivedAt?: string | null; pieces: Piece[] }
 export interface Me {
   id: string; email: string;
-  profile: { displayName?: string | null; bodySetupMode: string; unitSystem: string };
+  profile: {
+    displayName?: string | null; bodySetupMode: string; unitSystem: string;
+    /** Try-on dress rules the user confirmed (null = not confirmed yet). */
+    baseLayer?: BaseLayer | null; hijab?: boolean | null;
+    /** What the local AI suggested from the last try-on photo; confirmed values win. */
+    styleHints?: { hijab?: boolean; baseLayer?: BaseLayer | ''; assetId?: string; at?: string } | null;
+  };
   preference: { styles: string[]; favoriteColors: string[]; avoidColors: string[]; occasions: string[] };
   measurements: { values: Record<string, number>; updatedAt: string } | null;
 }
@@ -29,3 +35,4 @@ export type PoseId = 'front_relaxed' | 'three_quarter' | 'hands_in_pockets' | 'h
 /** One AI pose of the user's photo, waiting to be kept (as a try-on photo) or discarded. */
 export interface PoseSuggestion { assetId: string; pose: PoseId; label: string; identityScore: number | null; provider: string | null }
 export interface PoseResult { suggestions: PoseSuggestion[]; notPossible: { pose: string; label: string }[]; disclaimer: string }
+export type BaseLayer = 'boxers' | 'bra_briefs';

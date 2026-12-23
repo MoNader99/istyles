@@ -1,7 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { api, uploadImage } from './api';
-import type { Category, ImportPreview, Job, Me, Outfit, PoseId, Quota, TryOnEntry, TryOnRequest, WardrobeItem } from './types';
+import type { BaseLayer, Category, ImportPreview, Job, Me, Outfit, PoseId, Quota, TryOnEntry, TryOnRequest, WardrobeItem } from './types';
 
 export type Picked = { uri: string; mimeType?: string; fileName?: string | null };
 const file = (p: Picked) => ({ uri: p.uri, mimeType: p.mimeType, name: p.fileName ?? 'image.jpg' });
@@ -30,7 +30,7 @@ export const auth = {
 
 export const profile = {
   me: () => api<Me>('/me'),
-  update: (b: Partial<{ displayName: string | null; bodySetupMode: string; unitSystem: string }>) => api('/me/profile', { method: 'PUT', body: b }),
+  update: (b: Partial<{ displayName: string | null; bodySetupMode: string; unitSystem: string; baseLayer: BaseLayer | null; hijab: boolean | null }>) => api('/me/profile', { method: 'PUT', body: b }),
   setPreferences: (b: Partial<Me['preference']>) => api('/me/preferences', { method: 'PUT', body: b }),
   setMeasurements: (m: Record<string, number>) => api('/me/measurements', { body: m }),
   uploadBodyPhoto: async (p: Picked, purpose: 'measurement' | 'tryon') =>

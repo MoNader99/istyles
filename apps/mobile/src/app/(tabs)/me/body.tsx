@@ -5,7 +5,7 @@ import { Alert, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeOut, LinearTransition } from 'react-native-reanimated';
 import { profile } from '../../../core/services';
 import { useStudioMaking } from '../../../features/studio-pending';
-import { Btn, Err, Icon, ListRow, PersonImage, Pressy, Screen, Section, Skeleton, Spinner, Txt, capWidth, gutterFor, haptic, useMeasuredWidth } from '../../../ui/kit';
+import { Btn, Err, Icon, ListRow, PersonImage, Pressy, Screen, Section, Segmented, Skeleton, Spinner, Toggle, Txt, capWidth, gutterFor, haptic, useMeasuredWidth } from '../../../ui/kit';
 import { fonts, space, type, useTheme } from '../../../ui/theme';
 
 const FIELDS = [['heightCm', 'Height', 'cm'], ['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['inseamCm', 'Inseam', 'cm'], ['shoulderCm', 'Shoulders', 'cm']] as const;
@@ -37,6 +37,18 @@ export default function Body() {
       try { await profile.deleteAsset(id); haptic.success(); await qc.invalidateQueries({ queryKey: ['bodyPhotos'] }); } catch (e) { setError(e); } finally { setDeleting(undefined); }
     } },
   ]);
+  // Try-on dress rules: what the user confirmed, else the local AI's suggestion from their photo (marked as such).
+  const p = me.data?.profile;
+  const hint = p?.styleHints ?? undefined;
+  const hijab = p?.hijab ?? hint?.hijab ?? false;
+  const base: 'boxers' | 'bra_briefs' | 'none' = p?.baseLayer ?? (hint?.baseLayer || 'none');
+  const hijabSuggested = p?.hijab == null && hint?.hijab != null;
+  const baseSuggested = p?.baseLayer == null && !!hint?.baseLayer;
+  const setDress = async (b: { hijab?: boolean; baseLayer?: 'boxers' | 'bra_briefs' | null }) => {
+    setError(undefined);
+    try { await profile.update(b); haptic.success(); await qc.invalidateQueries({ queryKey: ['me'] }); } catch (e) { setError(e); }
+  };
+
   const saveMeasurements = async () => {
     setBusy(true); setError(undefined);
     try {
@@ -82,6 +94,19 @@ export default function Body() {
           ))}
         </View>
       </View>
+
+      <Section title="How try-ons dress you" footer="A try-on never shows you less covered than this. We suggest it from your photo; your choice always wins.">
+        <ListRow icon="person.crop.circle" title="Wear a hijab" subtitle={hijabSuggested ? 'Suggested from your photo' : undefined}
+          right={<Toggle label="Wear a hijab in try-ons" value={hijab} onChange={(v) => setDress({ hijab: v })} testID="dress-hijab" />} />
+        <View style={{ paddingHorizontal: space.l, paddingVertical: space.m, gap: 8 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <Txt v="body">Under the clothes</Txt>
+            {baseSuggested && <Txt v="footnote" color={t.text2}>Suggested from your photo</Txt>}
+          </View>
+          <Segmented testID="dress-base" value={base} onChange={(v) => setDress({ baseLayer: v === 'none' ? null : v })}
+            options={[{ value: 'none', label: 'Not set' }, { value: 'boxers', label: 'Boxers' }, { value: 'bra_briefs', label: 'Bra & briefs' }]} />
+        </View>
+      </Section>
 
       <View style={{ gap: space.m }}>
         <Section title="Measurements · optional" footer="Used for fit notes later. Never needed for try-on.">
