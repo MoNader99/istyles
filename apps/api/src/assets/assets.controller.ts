@@ -1,10 +1,10 @@
 import {
   BadRequestException, Controller, ForbiddenException, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Res,
-  UploadedFile, UseInterceptors,
+  UploadedFile, UseInterceptors, Req,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { AssetsService } from './assets.service.js';
 import { CurrentUser, type AuthUser } from '../auth/decorators.js';
 import { SecurityEvents } from '../common/security-events.js';
@@ -36,16 +36,30 @@ export class AssetsController {
     return this.assets.list(u.id, kind as never);
   }
 
+  /**
+   * Owner-only image bytes. ?w=160|320|480|640|960 returns a WebP thumbnail for lists.
+   * An asset's bytes never change (a new image is a new asset), so the owner's own app may keep it in its private cache
+   * (ETag + immutable); measurement photos are never cached.
+   */
   @Get(':id/content')
-  async content(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
-    const { asset, data } = await this.assets.readOwned(u.id, id);
-    res.set({
-      'Content-Type': asset.mimeType,
-      'Cache-Control': 'private, no-store',
+  async content(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query('w') wq: string | undefined,
+                @Req() req: Request, @Res() res: Response) {
+    const w = AssetsService.THUMB_WIDTHS.find((x) => String(x) === wq);
+    const meta = await this.assets.getOwned(u.id, id);
+    const cacheable = meta.kind !== 'BODY_PHOTO_MEASUREMENT';
+    const etag = `"${meta.sha256.slice(0, 24)}-${w ?? 0}"`;
+    const common = {
+      'Cache-Control': cacheable ? 'private, max-age=31536000, immutable' : 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Disposition': 'inline',
-      ...(asset.isSynthetic ? { 'X-IStyles-Synthetic': 'mock' } : {}),
-    });
+      ...(cacheable ? { ETag: etag } : {}),
+      ...(meta.isSynthetic ? { 'X-IStyles-Synthetic': 'mock' } : {}),
+    };
+    if (cacheable && req.headers['if-none-match'] === etag) {
+      res.status(304).set(common).end();
+      return;
+    }
+    const { data, mimeType } = await this.assets.readOwnedSized(u.id, id, w);
+    res.set({ ...common, 'Content-Type': mimeType, 'Content-Disposition': 'inline' });
     res.send(data);
   }
 

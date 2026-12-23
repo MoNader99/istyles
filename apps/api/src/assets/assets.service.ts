@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { aesDecrypt, aesEncrypt, masterKey, sha256 } from '../common/crypto.js';
 import { StorageDriver } from '../storage/storage.driver.js';
 import { sanitizeImage } from './image-sanitizer.js';
+import sharp from 'sharp';
 import { env } from '../config/env.js';
 import type { AssetKind } from '../../generated/prisma/enums.js';
 
@@ -71,6 +72,37 @@ export class AssetsService {
     return { asset: a, data: aesDecrypt(dataKey, await this.storage.get(a.storageKey)) };
   }
 
+  /** Thumbnail widths the app may ask for (anything else gets the full image). */
+  static readonly THUMB_WIDTHS = [160, 320, 480, 640, 960] as const;
+  /** Small in-memory LRU of WebP thumbnails, so a history grid is served without decrypting and resizing each time. */
+  private readonly thumbs = new Map<string, Buffer>();
+  private thumbBytes = 0;
+  private static readonly THUMB_CACHE_MAX = 64 * 1024 * 1024;
+
+  /** Owner-only content, optionally as a WebP thumbnail of width w (never larger than the original). */
+  async readOwnedSized(userId: string, id: string, w?: number) {
+    if (!w) return this.readOwned(userId, id).then(({ asset, data }) => ({ asset, data, mimeType: asset.mimeType }));
+    const asset = await this.getOwned(userId, id);
+    const key = `${asset.id}:${w}`;
+    const hit = this.thumbs.get(key);
+    if (hit) { this.thumbs.delete(key); this.thumbs.set(key, hit); return { asset, data: hit, mimeType: 'image/webp' }; }
+    const { data: full } = await this.readOwned(userId, id);
+    const data = await sharp(full).resize({ width: w, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+    this.thumbs.set(key, data); this.thumbBytes += data.length;
+    for (const [k, v] of this.thumbs) {
+      if (this.thumbBytes <= AssetsService.THUMB_CACHE_MAX) break;
+      this.thumbs.delete(k); this.thumbBytes -= v.length;
+    }
+    return { asset, data, mimeType: 'image/webp' };
+  }
+
+  private forgetThumbs(id: string) {
+    for (const w of AssetsService.THUMB_WIDTHS) {
+      const v = this.thumbs.get(`${id}:${w}`);
+      if (v) { this.thumbs.delete(`${id}:${w}`); this.thumbBytes -= v.length; }
+    }
+  }
+
   list(userId: string, kind?: AssetKind) {
     return this.db.asset.findMany({
       where: { userId, status: 'ACTIVE', ...(kind ? { kind } : {}) },
@@ -82,6 +114,7 @@ export class AssetsService {
   /** Crypto-shred: drop ciphertext and the wrapped data key; keep a tombstone row. */
   async deleteOwned(userId: string, id: string) {
     const a = await this.getOwned(userId, id);
+    this.forgetThumbs(a.id);
     await this.storage.delete(a.storageKey);
     await this.db.asset.update({
       where: { id: a.id },

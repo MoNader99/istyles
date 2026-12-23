@@ -351,6 +351,8 @@ model TryOnRequest {
   status          TryOnStatus   @default(PENDING)
   jobId           String?       @unique @db.Uuid
   createdAt       DateTime      @default(now())
+  /// Hidden from history until unarchived; the images are kept. null = in history.
+  archivedAt      DateTime?
   user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   outfit          Outfit?       @relation(fields: [outfitId], references: [id], onDelete: SetNull)
   results         TryOnResult[]

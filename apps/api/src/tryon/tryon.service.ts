@@ -97,7 +97,32 @@ export class TryOnService implements OnModuleInit {
     if (!r) throw new NotFoundException('Try-on not found');
     return r;
   }
-  list(userId: string) {
-    return this.db.tryOnRequest.findMany({ where: { userId }, include: { results: true }, orderBy: { createdAt: 'desc' }, take: 50 });
+  /** History, newest first. Each entry carries its pieces (catalogue images) so the app can show what was worn. */
+  async list(userId: string, archived = false) {
+    const rows = await this.db.tryOnRequest.findMany({ where: { userId, archivedAt: archived ? { not: null } : null }, include: { results: true, outfit: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 60 });
+    const ids = [...new Set(rows.flatMap((r) => r.garmentItemIds))];
+    const items = await this.db.wardrobeItem.findMany({
+      where: { userId, id: { in: ids } },
+      select: { id: true, name: true, processedAssetId: true, originalAssetId: true, category: { select: { slug: true, name: true } } },
+    });
+    const byId = new Map(items.map((i) => [i.id, i]));
+    return rows.map(({ outfit, ...r }) => ({ ...r, outfitName: outfit?.name ?? null, pieces: r.garmentItemIds.map((id) => byId.get(id)).filter(Boolean) }));
+  }
+
+  /** Archive hides a try-on from history (images kept); unarchive brings it back. */
+  async setArchived(userId: string, id: string, archived: boolean) {
+    const r = await this.db.tryOnRequest.findFirst({ where: { id, userId }, select: { id: true, status: true } });
+    if (!r) throw new NotFoundException('Try-on not found');
+    if (r.status === 'PENDING') throw new BadRequestException('This try-on is still running');
+    return this.db.tryOnRequest.update({ where: { id: r.id }, data: { archivedAt: archived ? new Date() : null }, select: { id: true, archivedAt: true } });
+  }
+
+  /** Removes a try-on and its result images for good (saved looks that point at it go with it). */
+  async remove(userId: string, id: string) {
+    const r = await this.db.tryOnRequest.findFirst({ where: { id, userId }, include: { results: true } });
+    if (!r) throw new NotFoundException('Try-on not found');
+    if (r.status === 'PENDING') throw new BadRequestException('This try-on is still running');
+    for (const x of r.results) await this.assets.deleteOwned(userId, x.assetId).catch(() => undefined);
+    await this.db.tryOnRequest.delete({ where: { id: r.id } });
   }
 }

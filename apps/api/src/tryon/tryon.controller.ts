@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { ZodPipe } from '../common/zod.pipe.js';
@@ -22,12 +22,28 @@ export class TryOnController {
   create(@CurrentUser() u: AuthUser, @Body(new ZodPipe(Req)) b: z.infer<typeof Req>) {
     return this.t.request(u.id, b);
   }
+  /** History, newest first; ?archived=true lists the archive instead. */
   @Get()
-  list(@CurrentUser() u: AuthUser) {
-    return this.t.list(u.id);
+  list(@CurrentUser() u: AuthUser, @Query('archived') archived?: string) {
+    return this.t.list(u.id, archived === 'true' || archived === '1');
+  }
+  @Post(':id/archive')
+  @HttpCode(200)
+  archive(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.t.setArchived(u.id, id, true);
+  }
+  @Post(':id/unarchive')
+  @HttpCode(200)
+  unarchive(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.t.setArchived(u.id, id, false);
   }
   @Get(':id')
   get(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.t.get(u.id, id);
+  }
+  @Delete(':id')
+  @HttpCode(204)
+  async remove(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    await this.t.remove(u.id, id);
   }
 }
