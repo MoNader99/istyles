@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Stack } from 'expo-router';
+import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useFonts, PlusJakartaSans_300Light, PlusJakartaSans_400Regular, PlusJakartaSans_500Medium, PlusJakartaSans_600SemiBold, PlusJakartaSans_700Bold, PlusJakartaSans_800ExtraBold } from '@expo-google-fonts/plus-jakarta-sans';
 import { Appearance } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -25,6 +25,16 @@ function Nav() {
   const [fontsReady] = useFonts({ PJS_300: PlusJakartaSans_300Light, PJS_400: PlusJakartaSans_400Regular, PJS_500: PlusJakartaSans_500Medium, PJS_600: PlusJakartaSans_600SemiBold, PJS_700: PlusJakartaSans_700Bold, PJS_800: PlusJakartaSans_800ExtraBold });
   useEffect(() => { void SystemUI.setBackgroundColorAsync(t.bg); }, [t.bg]);
   useEffect(() => { if (ready && fontsReady) SplashScreen.hide(); }, [ready, fontsReady]);
+  // A different account must never see the previous one's cached closet, photos or try-ons.
+  const was = useRef(signedIn);
+  // The session changed: drop that account's cache and go to Today or Login explicitly (left to the protected
+  // routes alone, iOS was left on a blank screen until the app was restarted).
+  useEffect(() => {
+    if (was.current === signedIn) return;
+    was.current = signedIn;
+    qc.clear();
+    requestAnimationFrame(() => router.replace(signedIn ? '/today' : '/login'));
+  }, [signedIn]);
   if (!ready || !fontsReady) return null;
   const sheet = { presentation: 'formSheet' as const, sheetGrabberVisible: true, sheetCornerRadius: 28, headerShown: false, contentStyle: { backgroundColor: t.bg } };
   return (
