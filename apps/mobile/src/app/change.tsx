@@ -22,6 +22,7 @@ export default function ChangePicture() {
   const [limit, setLimit] = useState<string>();
   const n = text.trim().length;
   const left = info.data ? info.data.remaining : undefined;
+  const used = limit ?? (left === 0 ? `You've used all ${info.data!.limit} changes for this picture. Take a new photo for a fresh start.` : undefined);
 
   const submit = async () => {
     setBusy(true); setError(undefined); haptic.select();
@@ -63,19 +64,17 @@ export default function ChangePicture() {
 
       {info.data?.tip && <Banner icon="lightbulb">{info.data.tip}</Banner>}
 
-      {limit ? (
+      {used ? (
         <Animated.View entering={FadeIn.duration(240)} style={{ gap: space.m, padding: space.l, borderRadius: radius.m, backgroundColor: t.cardAlt }}>
-          <Txt v="headline">{limit}</Txt>
+          <Txt v="headline" testID="change-used">{used}</Txt>
           <Btn icon="camera" title="Take a new photo" onPress={retake} testID="change-retake" />
         </Animated.View>
       ) : <>
         <Field placeholder="What should be different?" value={text} onChangeText={setText} maxLength={200} multiline
-          editable={!busy && left !== 0} testID="change-input" style={{ minHeight: 88, textAlignVertical: 'top' }} />
+          editable={!busy} testID="change-input" style={{ minHeight: 88, textAlignVertical: 'top' }} />
         <Txt v="caption" color={t.text3}>{kind === 'photo' ? 'For example “make my hair tied back” or “stand straighter”.' : 'For example “make the background plain white” or “show the whole sleeve”.'} One change at a time.</Txt>
         <Err error={error} />
-        {left === 0
-          ? <Btn icon="camera" title="Take a new photo" onPress={retake} testID="change-retake" />
-          : <Btn icon="wand.and.stars" title="Make change" busy={busy} busyTitle="Changing…" disabled={n < 3 || !info.data} onPress={submit} testID="change-submit" />}
+        <Btn icon="wand.and.stars" title="Make change" busy={busy} busyTitle="Changing…" disabled={n < 3 || !info.data} onPress={submit} testID="change-submit" />
         {busy && <Txt v="footnote" color={t.text2} style={{ textAlign: 'center' }}>Your home PC is making it. This can take a minute.</Txt>}
       </>}
     </KeyboardAwareScrollView>
