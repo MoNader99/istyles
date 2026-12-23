@@ -7,7 +7,7 @@ export default function Layout() {
   return (
     <Stack screenOptions={tabStackOptions(t)}>
       <Stack.Screen name="index" options={{ title: 'Me' }} />
-      <Stack.Screen name="body" options={{ title: "Body & fit", headerLargeTitle: false }} />
+      <Stack.Screen name="body" options={{ title: "Your photos" }} />
       <Stack.Screen name="delete" options={{ title: "Delete account", headerLargeTitle: false }} />
     </Stack>
   );

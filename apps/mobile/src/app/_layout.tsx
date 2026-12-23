@@ -1,14 +1,21 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect } from 'react';
 import { useFonts, PlusJakartaSans_300Light, PlusJakartaSans_400Regular, PlusJakartaSans_500Medium, PlusJakartaSans_600SemiBold, PlusJakartaSans_700Bold, PlusJakartaSans_800ExtraBold } from '@expo-google-fonts/plus-jakarta-sans';
 import { Appearance } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { ToastHost } from '../ui/toast';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../core/session';
 import { useTheme } from '../ui/theme';
+
+// The brand splash stays up until the session and fonts are ready, then fades: no blank frame, no flash of fallback fonts.
+void SplashScreen.preventAutoHideAsync();
+SplashScreen.setOptions({ duration: 350, fade: true });
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5_000 } } });
 
@@ -17,6 +24,7 @@ function Nav() {
   const t = useTheme();
   const [fontsReady] = useFonts({ PJS_300: PlusJakartaSans_300Light, PJS_400: PlusJakartaSans_400Regular, PJS_500: PlusJakartaSans_500Medium, PJS_600: PlusJakartaSans_600SemiBold, PJS_700: PlusJakartaSans_700Bold, PJS_800: PlusJakartaSans_800ExtraBold });
   useEffect(() => { void SystemUI.setBackgroundColorAsync(t.bg); }, [t.bg]);
+  useEffect(() => { if (ready && fontsReady) SplashScreen.hide(); }, [ready, fontsReady]);
   if (!ready || !fontsReady) return null;
   const sheet = { presentation: 'formSheet' as const, sheetGrabberVisible: true, sheetCornerRadius: 28, headerShown: false, contentStyle: { backgroundColor: t.bg } };
   return (
@@ -34,6 +42,7 @@ function Nav() {
           <Stack.Screen name="outfit" options={{ presentation: 'modal', headerShown: false, contentStyle: { backgroundColor: t.bg } }} />
         </Stack.Protected>
       </Stack>
+      <ToastHost />
     </>
   );
 }
@@ -44,11 +53,13 @@ Appearance.setColorScheme('light');
 export default function Root() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
-        <QueryClientProvider client={qc}>
-          <SessionProvider><Nav /></SessionProvider>
-        </QueryClientProvider>
-      </SafeAreaProvider>
+      <KeyboardProvider>
+        <SafeAreaProvider>
+          <QueryClientProvider client={qc}>
+            <SessionProvider><Nav /></SessionProvider>
+          </QueryClientProvider>
+        </SafeAreaProvider>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }

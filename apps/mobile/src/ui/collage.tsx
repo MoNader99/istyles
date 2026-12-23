@@ -36,7 +36,7 @@ export function Collage({ pieces, width, seed, ratio = 1.25, bg }: { pieces: Pie
     <View style={{ width, height: h, borderRadius: radius.l, backgroundColor: bg ?? tileFor(t, seed), overflow: 'hidden', borderCurve: 'continuous' }}>
       {p.map((x, i) => {
         const [sx, sy, sw, sh] = slots[i];
-        return <AuthImage key={x.id} assetId={x.processedAssetId ?? x.originalAssetId} bg="transparent"
+        return <AuthImage key={x.id} assetId={x.processedAssetId ?? x.originalAssetId} w={width > 420 ? 640 : 480} bg="transparent"
           style={{ position: 'absolute', left: sx * width, top: sy * h, width: sw * width, height: sh * h, borderRadius: 0 }} />;
       })}
     </View>

@@ -366,6 +366,19 @@ describe('core flows', () => {
       expect(res).toMatchObject({ status: 'COMPLETED', outfitId: outfit.id });
       expect([...res.garmentItemIds].sort()).toEqual([...ids].sort());
       expect(res.results[0]).toMatchObject({ isMock: true });
+      // history lists it with its pieces; someone else cannot see or delete it; the owner can delete it
+      const hist = (await t.http().get('/v1/tryon').set(auth(a.token)).expect(200)).body;
+      expect(hist[0]).toMatchObject({ id: r.body.requestId, outfitName: 'Weekend' });
+      expect(hist[0].pieces.map((x: { id: string }) => x.id).sort()).toEqual([...ids].sort());
+      expect(hist[0].pieces[0].category.slug).toBeTruthy();
+      const b = await newUser(t.app);
+      expect((await t.http().get('/v1/tryon').set(auth(b.token)).expect(200)).body).toEqual([]);
+      await t.http().delete(`/v1/tryon/${r.body.requestId}`).set(auth(b.token)).expect(404);
+      const resultAsset = res.results[0].assetId;
+      await t.http().delete(`/v1/tryon/${r.body.requestId}`).set(auth(a.token)).expect(204);
+      await t.http().get(`/v1/tryon/${r.body.requestId}`).set(auth(a.token)).expect(404);
+      await t.http().get(`/v1/assets/${resultAsset}/content`).set(auth(a.token)).expect(404);
+
 
       const ai = t.app.get<AiProvider>(AI_PROVIDER) as AiProvider & { meta: AiProvider['meta'] };
       const orig = ai.meta;

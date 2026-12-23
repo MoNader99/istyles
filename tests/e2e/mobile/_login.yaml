@@ -41,5 +41,5 @@ appId: com.istyles.dev
 - launchApp
 - extendedWaitUntil:
     visible:
-      id: "today-add"
+      id: "today-screen"
     timeout: 30000

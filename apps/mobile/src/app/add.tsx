@@ -2,7 +2,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { captureResult } from '../core/capture-result';
 import { pickFromGallery } from '../core/picker';
@@ -53,14 +55,14 @@ export default function AddPiece() {
   };
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ padding: space.xl, paddingTop: 30, gap: space.xl }} keyboardShouldPersistTaps="handled">
+    <KeyboardAwareScrollView bottomOffset={24} style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ padding: space.xl, paddingTop: 30, gap: space.xl }} keyboardShouldPersistTaps="handled">
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Display size={30}>{picked ? 'New piece' : 'Add a piece'}</Display>
         <IconBtn name="xmark" label="Close" color={t.text2} onPress={() => router.back()} size={32} />
       </View>
       {!picked ? (
         <Animated.View key="options" entering={FadeIn} exiting={FadeOut}>
-          <Option icon="camera" title="Take a photo" subtitle="Quick tips, then a framed camera" onPress={() => pick(true)} testID="add-camera" />
+          <Option icon="camera" title="Take a photo" subtitle="Opens the camera with a framing guide" onPress={() => pick(true)} testID="add-camera" />
           <Option icon="photo.on.rectangle" title="Choose from library" subtitle="Photos, saved product images or screenshots" onPress={() => pick(false)} testID="add-library" />
           <Option icon="link" title="Paste a shop link" subtitle="We'll fetch the product photo" onPress={() => { router.back(); setTimeout(() => router.push('/import'), 350); }} testID="add-link" />
           <Txt v="footnote" color={t.text2} style={{ marginTop: space.l }}>Your original photo is kept. A clean catalogue copy is made in the background.</Txt>
@@ -81,6 +83,6 @@ export default function AddPiece() {
         </Animated.View>
       )}
       {!picked && <Err error={error} />}
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }

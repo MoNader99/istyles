@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { outfits, wardrobe } from '../core/services';
@@ -58,7 +60,7 @@ export default function OutfitBuilder() {
           <Txt color={t.tint} style={{ fontWeight: '600', opacity: busy || !name.trim() || sel.length === 0 ? 0.35 : 1 }}>Save</Txt>
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={{ padding: pad, paddingTop: space.s, gap: space.l, paddingBottom: insets.bottom + 40, width: "100%", maxWidth: 900, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
+      <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: pad, paddingTop: space.s, gap: space.l, paddingBottom: insets.bottom + 40, width: "100%", maxWidth: 900, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
         <Animated.View layout={LinearTransition.duration(260).easing(ease)} style={{ alignSelf: 'center' }}>
           {sel.length === 0
             ? <View style={{ width: Math.min(avail, 420), height: Math.min(avail, 420) * 0.8, borderRadius: radius.l, backgroundColor: t.cardAlt, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 24 }}>
@@ -83,13 +85,8 @@ export default function OutfitBuilder() {
           {items.data?.map((i, n) => <ItemTile key={i.id} item={i} width={w} index={n} showMeta={false} selected={sel.includes(i.id)} onPress={() => toggle(i.id)} testID={`pick-${i.id}`} />)}
         </View>
         <Err error={error} />
-        {id && <Animated.View entering={FadeIn} exiting={FadeOut} style={{ gap: space.m }}>
-          <Btn icon="person.crop.rectangle" title="Try it on" testID="outfit-tryon"
-            onPress={() => { router.back(); setTimeout(() => router.navigate({ pathname: '/tryon', params: { outfitId: id } }), 300); }} />
-          <Btn kind="secondary" icon="bookmark" title="Save to lookbook" onPress={() => outfits.saveLook({ outfitId: id }).then(() => haptic.success()).catch(setError)} />
-          <Btn kind="destructive" icon="trash" title="Delete outfit" onPress={remove} />
-        </Animated.View>}
-      </ScrollView>
+        {id && <Btn kind="destructive" icon="trash" title="Delete outfit" onPress={remove} style={{ alignSelf: 'center' }} />}
+      </KeyboardAwareScrollView>
     </View>
   );
 }

@@ -39,7 +39,7 @@ describe('RenderTryOnProvider', () => {
       const c: Buffer[] = []; req.on('data', (x: Buffer) => c.push(x));
       req.on('end', () => {
         body = `${req.method} ${req.url}\n${Buffer.concat(c).toString('latin1')}`;
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ images: [{ png_b64: png.toString('base64'), rank: 1 }, { png_b64: png.toString('base64'), rank: 2 }] }));
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ images: [{ image_b64: png.toString('base64'), mime: 'image/png', rank: 1 }, { png_b64: png.toString('base64'), rank: 2 }] }));
       });
     });
     await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));

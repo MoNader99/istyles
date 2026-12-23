@@ -43,4 +43,5 @@ export async function uploadImage<T>(path: string, file: { uri: string; mimeType
   return handle<T>(res);
 }
 
-export const assetUrl = (id: string) => `${API_URL}/v1/assets/${id}/content`;
+/** `w` asks the server for a WebP thumbnail that wide (160, 320, 480, 640 or 960); omit it for the full image. */
+export const assetUrl = (id: string, w?: number) => `${API_URL}/v1/assets/${id}/content${w ? `?w=${w}` : ''}`;

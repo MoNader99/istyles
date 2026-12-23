@@ -7,13 +7,16 @@ export interface WardrobeItem {
   originalAssetId?: string | null; processedAssetId?: string | null; category?: Category | null; isFavorite?: boolean;
   aiLabels?: { isMock?: boolean; provider?: string; confidence?: number } | null; userCorrected: boolean; priceMinor?: number | null; currency?: string | null;
 }
-export interface Outfit { id: string; name: string; occasion?: string | null; season?: string | null; isFavorite: boolean; items: { wardrobeItemId: string; item: { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null } }[] }
+export interface Outfit { id: string; name: string; occasion?: string | null; season?: string | null; isFavorite: boolean; items: { wardrobeItemId: string; item: Piece }[] }
 export interface ImportPreview {
   supported: boolean; sourceUrlId: string; reason?: string; fallback?: 'image_upload'; name?: string; brand?: string; category?: string;
   priceMinor?: number; currency?: string; imageUrls?: string[]; variants?: { id: string; name?: string; color?: string; size?: string; imageUrls: string[] }[];
 }
 export interface TryOnResult { id: string; assetId: string; isMock: boolean; disclaimer: string; provider: string }
 export interface TryOnRequest { id: string; status: 'PENDING' | 'COMPLETED' | 'FAILED'; results: TryOnResult[] }
+export interface Piece { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null; category?: Category | null }
+/** One entry of the try-on history: the request, its results and the pieces that were tried on. */
+export interface TryOnEntry extends TryOnRequest { personAssetId: string; garmentItemIds: string[]; outfitId?: string | null; outfitName?: string | null; createdAt: string; archivedAt?: string | null; pieces: Piece[] }
 export interface Me {
   id: string; email: string;
   profile: { displayName?: string | null; bodySetupMode: string; unitSystem: string };

@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { wardrobe } from '../../../core/services';
 import { ItemDetailView } from '../../../features/ItemDetail';
-import { Btn, EmptyState, Err, Icon, IconBtn, ItemTile, Overline, Screen, TextTabs, Skeleton, Txt, capWidth, columnsFor, useMeasuredWidth } from '../../../ui/kit';
+import { Btn, EmptyState, Err, Icon, IconBtn, ItemTile, Overline, Screen, TextTabs, TileSkeleton, Txt, capWidth, columnsFor, useMeasuredWidth } from '../../../ui/kit';
 import { radius, space, useLayout, useTheme } from '../../../ui/theme';
 
 export default function Closet() {
@@ -42,7 +42,7 @@ export default function Closet() {
         items={[{ value: 'all', label: 'All' }, { value: 'fav', label: 'Favourites' }, ...(cats.data ?? []).map((c) => ({ value: c.slug, label: c.name }))]} />
       <Err error={items.error} />
       {items.isLoading && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
-        {Array.from({ length: cols * 2 }, (_, i) => <Skeleton key={i} style={{ width: w, height: w * 1.22 + 44 }} />)}
+        {Array.from({ length: cols * 2 }, (_, i) => <TileSkeleton key={i} width={w} />)}
       </View>}
       {items.data && list.length === 0 && (filtered
         ? <EmptyState icon="magnifyingglass" title="Nothing here" message="No pieces match. Try another filter or search." />

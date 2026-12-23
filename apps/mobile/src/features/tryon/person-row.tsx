@@ -1,0 +1,52 @@
+import { useQuery } from '@tanstack/react-query';
+import { router } from 'expo-router';
+import { useEffect } from 'react';
+import { ScrollView, View } from 'react-native';
+import { captureResult } from '../../core/capture-result';
+import { profile } from '../../core/services';
+import { Icon, PersonImage, Pressy, Skeleton, Txt, haptic } from '../../ui/kit';
+import { space, useTheme } from '../../ui/theme';
+
+/** Keeps a chosen photo of the user valid: starts on the newest, follows new captures, drops deleted ones. */
+export function usePerson(value: string | undefined, onChange: (id: string | undefined) => void) {
+  const photos = useQuery({ queryKey: ['bodyPhotos'], queryFn: profile.bodyPhotos });
+  useEffect(() => {
+    if (!photos.data) return;
+    if (!value || !photos.data.some((p) => p.id === value)) onChange(photos.data[0]?.id);
+  }, [photos.data, value, onChange]);
+  useEffect(() => captureResult.on((r) => { if (r.kind === 'person') onChange(r.assetId); }), [onChange]);
+  return photos;
+}
+
+/** "You": your photos as small portraits, the chosen one ringed, an add tile first. Managing them lives in Me. */
+export function PersonRow({ value, onChange, bleed = 0 }: { value?: string; onChange: (id: string | undefined) => void; bleed?: number }) {
+  const t = useTheme();
+  const photos = usePerson(value, onChange);
+  const w = 64;
+  return (
+    <View style={{ gap: space.s }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <Txt v="headline">You</Txt>
+        <Txt v="footnote" color={t.text2} onPress={() => router.navigate('/me/body')} accessibilityRole="button" suppressHighlighting>Manage photos</Txt>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -bleed, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: bleed, gap: 10 }}>
+        <Pressy onPress={() => router.push({ pathname: '/capture', params: { kind: 'person' } })} accessibilityRole="button" accessibilityLabel="Add a photo of you" testID="tryon-add-photo"
+          style={{ width: w, height: w * 1.33, borderRadius: 14, backgroundColor: t.fill, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="plus" size={18} color={t.text} />
+        </Pressy>
+        {photos.isLoading && [0, 1].map((i) => <Skeleton key={i} style={{ width: w, height: w * 1.33, borderRadius: 14 }} />)}
+        {photos.data?.map((p) => {
+          const on = value === p.id;
+          return (
+            <Pressy key={p.id} testID={`person-${p.id}`} onPress={() => { haptic.select(); onChange(p.id); }} hapticOnPress={false} scaleTo={0.96}
+              accessibilityRole="button" accessibilityLabel="Your photo" accessibilityState={{ selected: on }}>
+              <View style={{ borderRadius: 17, padding: 2, borderWidth: 1.5, borderColor: on ? t.text : 'transparent' }}>
+                <PersonImage assetId={p.id} fit="cover" style={{ width: w - 7, height: w * 1.33 - 7, borderRadius: 12 }} />
+              </View>
+            </Pressy>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}

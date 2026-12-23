@@ -5,11 +5,13 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { Children, useEffect, useState, type ReactNode } from 'react';
-import {ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Switch, Text as RNText, TextInput as RNTextInput, View, useWindowDimensions, type LayoutChangeEvent, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle} from 'react-native';
-import Animated, { Easing, FadeIn, FadeInDown, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import {Platform, Pressable, ScrollView, StyleSheet, Switch, Text as RNText, TextInput as RNTextInput, View, useWindowDimensions, type LayoutChangeEvent, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle} from 'react-native';
+import Animated, { Easing, FadeIn, FadeInDown, cancelAnimation, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import { LinearGradient } from 'expo-linear-gradient';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { assetUrl, authHeaders } from '../core/api';
 import { ANDROID_SYMBOL } from './android-symbols';
-import { fonts, radius, sans, space, tileFor, type, useTheme } from './theme';
+import { SKELETON, STUDIO, fonts, radius, sans, space, tileFor, type, useTheme } from './theme';
 
 /** Every text in the kit goes through these so the bundled sans is applied per weight. */
 const Text = ({ style, ...p }: TextProps) => <RNText {...p} style={sans(style)} />;
@@ -92,10 +94,10 @@ export const Screen = ({ children, scroll = true, grouped, padded = true, style,
   const bg = grouped ? t.bgGrouped : t.bg;
   if (!scroll) return <View style={{ flex: 1, backgroundColor: bg }}>{inner}</View>;
   return (
-    <ScrollView style={{ backgroundColor: bg }} contentContainerStyle={{ paddingTop: space.s, paddingBottom: 64 }}
+    <KeyboardAwareScrollView style={{ backgroundColor: bg }} contentContainerStyle={{ paddingTop: space.s, paddingBottom: 64 }} bottomOffset={24}
       contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
       {inner}
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 };
 
@@ -119,8 +121,8 @@ export const Pressy = ({ children, style, scaleTo = 0.98, onPress, hapticOnPress
 
 type BtnKind = 'primary' | 'secondary' | 'plain' | 'destructive';
 /** primary: ink capsule · secondary: hairline outline · plain: text · destructive: red text. */
-export const Btn = ({ title, onPress, disabled, busy, testID, kind = 'primary', icon, size = 'l', style }: {
-  title: string; onPress: () => void; disabled?: boolean; busy?: boolean; testID?: string; kind?: BtnKind; icon?: SymbolName; size?: 'l' | 'm'; style?: StyleProp<ViewStyle>;
+export const Btn = ({ title, onPress, disabled, busy, busyTitle, testID, kind = 'primary', icon, size = 'l', style }: {
+  title: string; onPress: () => void; disabled?: boolean; busy?: boolean; busyTitle?: string; testID?: string; kind?: BtnKind; icon?: SymbolName; size?: 'l' | 'm'; style?: StyleProp<ViewStyle>;
 }) => {
   const t = useTheme();
   const fg = kind === 'primary' ? t.onTint : kind === 'destructive' ? t.danger : t.text;
@@ -132,10 +134,8 @@ export const Btn = ({ title, onPress, disabled, busy, testID, kind = 'primary', 
         height: h, paddingHorizontal: size === 'l' ? 26 : 18, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8,
         backgroundColor: kind === 'primary' ? t.tint : 'transparent', borderWidth: kind === 'secondary' ? 1 : 0, borderColor: t.text, opacity: disabled && !busy ? 0.35 : 1,
       }, style]}>
-      {busy ? <ActivityIndicator color={fg} /> : <>
-        {icon && <Icon name={icon} size={size === 'l' ? 16 : 14} color={fg} weight="medium" />}
-        <Text style={{ fontSize: size === 'l' ? 16 : 14, fontWeight: '600', letterSpacing: 0.2, color: fg }}>{title}</Text>
-      </>}
+      {busy ? <Spinner size={size === 'l' ? 16 : 14} color={fg} /> : icon && <Icon name={icon} size={size === 'l' ? 16 : 14} color={fg} weight="medium" />}
+      <Text style={{ fontSize: size === 'l' ? 16 : 14, fontWeight: '600', letterSpacing: 0.2, color: fg }}>{busy ? busyTitle ?? title : title}</Text>
     </Pressy>
   );
 };
@@ -310,23 +310,67 @@ export const EmptyState = ({ icon, title, message, action }: { icon: SymbolName;
   );
 };
 
-export const Skeleton = ({ style }: { style?: StyleProp<ViewStyle> }) => {
+/** A thin rotating arc: the only spinner in the app. Quiet, sized to the text beside it. */
+export const Spinner = ({ size = 18, color, width = 1.75 }: { size?: number; color?: string; width?: number }) => {
   const t = useTheme();
-  const p = useSharedValue(0);
-  useEffect(() => { p.value = withRepeat(withTiming(1, { duration: 900 }), -1, true); }, [p]);
-  const a = useAnimatedStyle(() => ({ opacity: interpolate(p.value, [0, 1], [0.45, 0.9]) }));
-  return <Animated.View style={[{ backgroundColor: t.fill, borderRadius: radius.m }, a, style]} />;
+  const r = useSharedValue(0);
+  useEffect(() => { r.value = withRepeat(withTiming(1, { duration: 900, easing: Easing.linear }), -1, false); return () => cancelAnimation(r); }, [r]);
+  const a = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value * 360}deg` }] }));
+  const c = color ?? t.text;
+  return <Animated.View accessibilityRole="progressbar" accessibilityLabel="Loading" style={[{ width: size, height: size, borderRadius: size / 2, borderWidth: width, borderColor: c + '33', borderTopColor: c }, a]} />;
 };
 
-/** Private image fetched with the session token. `blend` multiplies a white-background product photo onto its board. */
-export const AuthImage = ({ assetId, size, style, fit = 'contain', bg, blend, inset = 0, anchor }: { assetId?: string | null; size?: number; style?: StyleProp<ViewStyle>; fit?: 'contain' | 'cover'; bg?: string; blend?: boolean; inset?: number; anchor?: 'top' | 'center' }) => {
+/**
+ * Loading placeholder in the shape of the content it stands for: a warm board with a soft light sweeping across.
+ * It appears only after a short delay so fast loads never flash, and holds still when Reduce Motion is on.
+ */
+export const Skeleton = ({ style, delay = 160 }: { style?: StyleProp<ViewStyle>; delay?: number }) => {
+  const reduce = useReducedMotion();
+  const [w, setW] = useState(0);
+  const [shown, setShown] = useState(delay === 0);
+  const x = useSharedValue(0);
+  useEffect(() => { if (shown) return; const id = setTimeout(() => setShown(true), delay); return () => clearTimeout(id); }, [delay, shown]);
+  useEffect(() => {
+    if (reduce || !shown) return;
+    x.value = withRepeat(withTiming(1, { duration: 1500, easing: Easing.bezier(0.4, 0, 0.2, 1) }), -1, false);
+    return () => cancelAnimation(x);
+  }, [reduce, shown, x]);
+  const a = useAnimatedStyle(() => ({ transform: [{ translateX: interpolate(x.value, [0, 1], [-w, w]) }] }));
+  return (
+    <View onLayout={(e) => setW(e.nativeEvent.layout.width)} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      style={[{ backgroundColor: SKELETON, borderRadius: radius.m, overflow: 'hidden', borderCurve: 'continuous', opacity: shown ? 1 : 0 }, style]}>
+      {w > 0 && shown && !reduce && <Animated.View style={[StyleSheet.absoluteFill, a]}>
+        <LinearGradient start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} colors={['rgba(255,252,246,0)', 'rgba(255,252,246,0.75)', 'rgba(255,252,246,0)']} style={{ flex: 1 }} />
+      </Animated.View>}
+    </View>
+  );
+};
+/** Skeleton of a product tile: board, then two text lines. */
+export const TileSkeleton = ({ width, ratio = 1.25 }: { width: number; ratio?: number }) => (
+  <View style={{ width, gap: 10 }}>
+    <Skeleton style={{ width, height: width * ratio, borderRadius: radius.l }} />
+    <Skeleton style={{ width: width * 0.4, height: 9, borderRadius: 5 }} />
+    <Skeleton style={{ width: width * 0.75, height: 13, borderRadius: 6 }} />
+  </View>
+);
+
+/** A person's photo or a try-on result, always on the studio backdrop, never cropped at the head. */
+export const PersonImage = ({ assetId, style, fit = 'contain', w }: { assetId?: string | null; style?: StyleProp<ViewStyle>; fit?: 'contain' | 'cover'; w?: number }) =>
+  <AuthImage assetId={assetId} bg={STUDIO} fit={fit} anchor="top" style={style} w={w} />;
+
+/**
+ * Private image fetched with the session token. `blend` multiplies a white-background product photo onto its board.
+ * `w` loads a server-made thumbnail that wide; images are cached in memory and on disk (inside the app's own sandbox)
+ * under the asset id + width, which never change for an asset.
+ */
+export const AuthImage = ({ assetId, size, style, fit = 'contain', bg, blend, inset = 0, anchor, w }: { assetId?: string | null; size?: number; style?: StyleProp<ViewStyle>; fit?: 'contain' | 'cover'; bg?: string; blend?: boolean; inset?: number; anchor?: 'top' | 'center'; w?: number }) => {
   const t = useTheme();
   const box: StyleProp<ViewStyle> = [size ? { width: size, height: size } : null, { borderRadius: radius.m, backgroundColor: bg ?? t.cardAlt, overflow: 'hidden', borderCurve: 'continuous' }, style];
   if (!assetId) return <View style={[box, { alignItems: 'center', justifyContent: 'center' }]}><Icon name="photo" size={22} color={t.text3} weight="light" /></View>;
   return (
     <View style={blend ? [box, { overflow: 'visible' }] : box}>
       <View style={[{ position: 'absolute', top: inset, left: inset, right: inset, bottom: inset }, blend ? { mixBlendMode: 'multiply' } : null]}>
-        <Image source={{ uri: assetUrl(assetId), headers: authHeaders() }} contentFit={fit} contentPosition={anchor ?? 'center'} transition={blend ? 0 : 250} cachePolicy="memory" accessibilityLabel="private image" style={{ flex: 1 }} />
+        <Image source={{ uri: assetUrl(assetId, w), headers: authHeaders(), cacheKey: `${assetId}@${w ?? 'full'}` }} contentFit={fit} contentPosition={anchor ?? 'center'} transition={blend ? 0 : 200} cachePolicy="memory-disk" accessibilityLabel="private image" style={{ flex: 1 }} />
       </View>
     </View>
   );
@@ -341,11 +385,14 @@ export const ItemTile = ({ item, width, onPress, selected, index = 0, testID, sh
     <Animated.View entering={FadeInDown.delay(Math.min(index, 12) * 30).duration(420).easing(ease).withInitialValues(rise)} style={{ width }}>
       <Pressy testID={testID} onPress={onPress} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ selected: !!selected }} style={{ gap: 10 }} scaleTo={0.985}>
         <View>
-          <AuthImage assetId={item.processedAssetId ?? item.originalAssetId} bg={tileFor(t, item.id)} inset={width * 0.07}
+          <AuthImage assetId={item.processedAssetId ?? item.originalAssetId} w={width > 200 ? 480 : 320} bg={tileFor(t, item.id)} inset={width * 0.07}
             style={{ width, height: width * 1.25, borderRadius: radius.l }} />
           {selected && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius.l, borderWidth: 2, borderColor: t.text }]} />}
-          {processing && <View style={[StyleSheet.absoluteFill, { borderRadius: radius.l, backgroundColor: 'rgba(255,250,242,0.6)', alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
-            <ActivityIndicator color="#1C1B17" /><Overline color="#1C1B17">Preparing</Overline>
+          {processing && <View style={[StyleSheet.absoluteFill, { borderRadius: radius.l, overflow: 'hidden' }]}>
+            <Skeleton delay={0} style={[StyleSheet.absoluteFill, { borderRadius: radius.l, backgroundColor: 'rgba(239,232,220,0.55)' }]} />
+            <View style={{ position: 'absolute', left: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5, paddingHorizontal: 9, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.92)' }}>
+              <Spinner size={11} color="#1C1B17" width={1.5} /><Txt v="caption" color="#1C1B17">Preparing</Txt>
+            </View>
           </View>}
           {item.isFavorite && <View style={{ position: 'absolute', top: 10, right: 10 }}><Icon name="heart.fill" size={15} color="#9A6B5E" /></View>}
           {selected && <View style={{ position: 'absolute', top: 10, left: 10, width: 24, height: 24, borderRadius: 12, backgroundColor: '#1C1B17', alignItems: 'center', justifyContent: 'center' }}>

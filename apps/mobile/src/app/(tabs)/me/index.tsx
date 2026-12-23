@@ -52,7 +52,7 @@ export default function Me() {
         <ListRow icon="person.fill" title="Name" right={
           <TextInput value={name} onChangeText={setName} onEndEditing={saveName} placeholder="Add your name" placeholderTextColor={t.text3} autoCapitalize="words" returnKeyType="done"
             accessibilityLabel="Display name" style={[type.body, { fontFamily: fonts.text, fontWeight: undefined, color: t.text2, textAlign: 'right', minWidth: 140 }]} />} />
-        <ListRow icon="figure.stand" iconBg={palette.blush} title="Body & fit" value={MODE_LABEL[me.data?.profile.bodySetupMode ?? ''] ?? 'Not set'} chevron onPress={() => router.push('/me/body')} testID="me-body" />
+        <ListRow icon="figure.stand" iconBg={palette.blush} title="Your photos & fit" chevron onPress={() => router.push('/me/body')} testID="me-body" />
       </Section>
 
       {!!quota.data?.length && <Section title="This month" footer="Free limits for the private test.">

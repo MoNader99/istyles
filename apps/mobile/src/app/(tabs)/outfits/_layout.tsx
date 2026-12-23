@@ -7,6 +7,7 @@ export default function Layout() {
   return (
     <Stack screenOptions={tabStackOptions(t)}>
       <Stack.Screen name="index" options={{ title: 'Outfits' }} />
+      <Stack.Screen name="[id]" options={{ title: '' }} />
     </Stack>
   );
 }

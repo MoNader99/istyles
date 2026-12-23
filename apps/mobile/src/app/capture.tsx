@@ -2,25 +2,27 @@ import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
+import { Linking, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { captureResult } from '../core/capture-result';
 import { pickFromGallery } from '../core/picker';
 import { profile, type Picked } from '../core/services';
-import { PRIVACY_NOTE, TIPS, type CaptureKind } from '../features/capture/tips';
-import { Btn, Display, Err, Icon, IconBtn, Overline, Pressy, Txt, haptic, ease, rise } from '../ui/kit';
-import { palette, space, useTheme } from '../ui/theme';
+import { Btn, Display, Err, Icon, IconBtn, Pressy, Spinner, Txt, haptic, ease, rise, type SymbolName } from '../ui/kit';
+import { STUDIO, space, useTheme } from '../ui/theme';
 
 const INK = '#1C1B17';
-type Phase = 'tips' | 'camera' | 'nocamera' | 'review';
-type Check = { state: 'idle' | 'checking' | 'done'; available?: boolean; advice: string[]; assetId?: string };
+type Kind = 'person' | 'garment';
+type Phase = 'intro' | 'camera' | 'nocamera' | 'review';
+type Check = { state: 'idle' | 'checking' | 'done'; available?: boolean; issues: string[]; advice: string[]; assetId?: string };
+const RULES: { icon: SymbolName; text: string }[] = [
+  { icon: 'figure.stand', text: 'Head to shoes in the frame' },
+  { icon: 'sun.max', text: 'A plain wall and soft, even light' },
+  { icon: 'tshirt', text: 'Fitted clothes, arms relaxed' },
+];
 
-/**
- * Line-up guide for a full-body photo: a realistic person contour (CC0, see assets/capture/CREDITS.md) between a
- * head line and a feet line. Stand where the outline is.
- */
+/** Line-up guide for a full-body photo: a realistic contour (CC0, assets/capture/CREDITS.md) between head and feet lines. */
 function Silhouette({ top, bottom }: { top: number; bottom: number }) {
   const line = { position: 'absolute' as const, left: '14%' as const, right: '14%' as const, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.4)' };
   return (
@@ -32,7 +34,7 @@ function Silhouette({ top, bottom }: { top: number; bottom: number }) {
   );
 }
 
-/** Corner brackets framing a garment, with a margin on every side. */
+/** Corner brackets framing a garment. */
 function Frame({ top, bottom }: { top: number; bottom: number }) {
   const k = { position: 'absolute' as const, width: 34, height: 34, borderColor: 'rgba(255,255,255,0.9)' };
   return (
@@ -45,32 +47,41 @@ function Frame({ top, bottom }: { top: number; bottom: number }) {
   );
 }
 
+/**
+ * Photo capture. A photo of you: one screen of three rules, then camera or library, then a quick check.
+ * A piece: straight to a framed camera (the Add sheet already offered the library), then a quick check.
+ */
 export default function Capture() {
   const t = useTheme();
   const qc = useQueryClient();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { kind: k } = useLocalSearchParams<{ kind?: string }>();
-  const kind: CaptureKind = k === 'garment' ? 'garment' : 'person';
-  const tips = TIPS[kind];
-  const [phase, setPhase] = useState<Phase>('tips');
-  const [step, setStep] = useState(0);
+  const kind: Kind = k === 'garment' ? 'garment' : 'person';
+  const [phase, setPhase] = useState<Phase>(kind === 'person' ? 'intro' : 'camera');
   const [perm, requestPerm] = useCameraPermissions();
   const [facing, setFacing] = useState<CameraType>('back');
   const [timer, setTimer] = useState<0 | 3 | 10>(kind === 'person' ? 3 : 0);
   const [count, setCount] = useState(0);
   const [shot, setShot] = useState<Picked>();
-  const [check, setCheck] = useState<Check>({ state: 'idle', advice: [] });
+  const [check, setCheck] = useState<Check>({ state: 'idle', issues: [], advice: [] });
   const [error, setError] = useState<unknown>();
   const cam = useRef<CameraView>(null);
   const tick = useRef<ReturnType<typeof setInterval>>(undefined);
   useEffect(() => () => clearInterval(tick.current), []);
   const narrow = Math.min(width, 560);
 
+  // A piece goes straight to the camera: ask for access once, in context.
+  useEffect(() => {
+    if (kind !== 'garment' || phase !== 'camera' || !perm || perm.granted) return;
+    if (perm.canAskAgain) void requestPerm().then((p) => { if (!p.granted) setPhase('nocamera'); });
+    else setPhase('nocamera');
+  }, [kind, phase, perm, requestPerm]);
+
   const openCamera = async () => {
     setError(undefined);
     const p = perm?.granted ? perm : await requestPerm();
-    if (!p.granted) { setError(new Error('Camera access is off. You can allow it in Settings, or choose a photo from your library.')); return; }
+    if (!p.granted) { setPhase('nocamera'); return; }
     setPhase('camera');
   };
   const fromLibrary = async () => {
@@ -78,25 +89,25 @@ export default function Capture() {
     try { const p = await pickFromGallery(); if (p) await review(p); } catch (e) { setError(e); }
   };
 
-  /** Person photos are uploaded (encrypted) and checked on this machine; garment photos go back to Add as they are. */
+  /** Photos of you are stored encrypted and checked on this machine; photos of a piece go back to Add as they are. */
   const review = async (p: Picked) => {
     setShot(p); setPhase('review'); haptic.select();
-    setCheck({ state: 'checking', advice: [] });
+    setCheck({ state: 'checking', issues: [], advice: [] });
     if (kind === 'garment') {
-      let r: { available: boolean; advice: string[] } = { available: false, advice: [] };
-      try { r = await profile.checkGarmentPhoto(p); } catch { /* checker offline: tips only */ }
-      setCheck({ state: 'done', available: r.available, advice: r.advice });
+      let r: { available: boolean; issues: string[]; advice: string[] } = { available: false, issues: [], advice: [] };
+      try { r = await profile.checkGarmentPhoto(p); } catch { /* checker offline */ }
+      setCheck({ state: 'done', available: r.available, issues: r.issues, advice: r.advice });
       if (r.available) (r.advice.length ? haptic.warn : haptic.success)();
       return;
     }
     try {
       const a = await profile.uploadBodyPhoto(p, 'tryon');
       await qc.invalidateQueries({ queryKey: ['bodyPhotos'] });
-      let r: { available: boolean; advice: string[] } = { available: false, advice: [] };
-      try { r = await profile.checkPhoto(a.id); } catch { /* consent not given yet or checker offline: tips only */ }
-      setCheck({ state: 'done', available: r.available, advice: r.advice, assetId: a.id });
+      let r: { available: boolean; issues: string[]; advice: string[] } = { available: false, issues: [], advice: [] };
+      try { r = await profile.checkPhoto(a.id); } catch { /* not consented yet, or checker offline */ }
+      setCheck({ state: 'done', available: r.available, issues: r.issues, advice: r.advice, assetId: a.id });
       if (r.available) (r.advice.length ? haptic.warn : haptic.success)();
-    } catch (e) { setCheck({ state: 'idle', advice: [] }); setError(e); }
+    } catch (e) { setCheck({ state: 'idle', issues: [], advice: [] }); setError(e); }
   };
 
   const shoot = async () => {
@@ -117,8 +128,8 @@ export default function Capture() {
 
   const retake = async () => {
     const id = check.assetId;
-    setShot(undefined); setCheck({ state: 'idle', advice: [] }); setError(undefined);
-    setPhase(perm?.granted ? 'camera' : 'tips');
+    setShot(undefined); setCheck({ state: 'idle', issues: [], advice: [] }); setError(undefined);
+    setPhase(kind === 'person' && !perm?.granted ? 'intro' : 'camera');
     if (id) { await profile.deleteAsset(id).catch(() => undefined); await qc.invalidateQueries({ queryKey: ['bodyPhotos'] }); }
   };
   const use = () => {
@@ -127,73 +138,66 @@ export default function Capture() {
     haptic.success(); router.back();
   };
 
-  /* Tips, one at a time */
-  if (phase === 'tips') {
-    const tip = tips[step];
-    const last = step === tips.length - 1;
+  /* A photo of you: everything on one screen */
+  if (phase === 'intro') {
     return (
-      <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 20 }}>
-        <View style={{ width: '100%', maxWidth: narrow, alignSelf: 'center', paddingHorizontal: space.xl, flex: 1 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <IconBtn name="xmark" label="Close" color={t.text2} onPress={() => router.back()} size={34} />
-            {!last && <Txt v="subhead" color={t.text2} onPress={() => setStep(tips.length - 1)} accessibilityRole="button" testID="capture-skip">Skip tips</Txt>}
-          </View>
-          <View style={{ flexDirection: 'row', gap: 4, marginTop: space.l }}>
-            {tips.map((_, i) => <View key={i} style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: i <= step ? t.text : t.separator }} />)}
-          </View>
-
-          <Animated.View key={step} entering={FadeInDown.duration(380).easing(ease).withInitialValues(rise)} exiting={FadeOut.duration(120)} style={{ flex: 1, justifyContent: 'center', gap: 14 }}>
-            <View style={{ width: 88, height: 88, borderRadius: 44, backgroundColor: kind === 'person' ? palette.peach : '#E9EAD9', alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
-              <Icon name={tip.icon} size={36} color={INK} weight="light" />
+      <ScrollView style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 24, flexGrow: 1 }}>
+        <View style={{ width: '100%', maxWidth: narrow, alignSelf: 'center', paddingHorizontal: space.xl, gap: space.xl, flex: 1 }}>
+          <IconBtn name="xmark" label="Close" color={t.text2} onPress={() => router.back()} size={34} />
+          <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.xl, flex: 1 }}>
+            <View style={{ flexDirection: 'row', gap: space.xl, alignItems: 'center' }}>
+              <View style={{ width: 108, height: 160, borderRadius: 20, backgroundColor: STUDIO, alignItems: 'center', justifyContent: 'center', borderCurve: 'continuous' }}>
+                <Image source={require('../../assets/capture/body-guide.png')} contentFit="contain" tintColor="rgba(28,27,23,0.55)" style={{ width: 70, height: 136 }} />
+              </View>
+              <View style={{ flex: 1, gap: 6 }}>
+                <Display size={30}>A photo of you</Display>
+                <Txt v="subhead" color={t.text2}>Used only for your try-ons. You can delete it any time.</Txt>
+              </View>
             </View>
-            <Overline>{kind === 'person' ? 'Your try-on photo' : 'Photographing a piece'} · {step + 1} of {tips.length}</Overline>
-            <Display size={34}>{tip.title}</Display>
-            <Txt v="body" color={t.text2}>{tip.body}</Txt>
-            {last && kind === 'person' && (
-              <View style={{ flexDirection: 'row', gap: 10, marginTop: space.l, padding: 16, borderRadius: 18, backgroundColor: t.cardAlt }}>
-                <Icon name="lock.shield" size={18} color={t.text} weight="light" />
-                <Txt v="footnote" color={t.text2} style={{ flex: 1 }}>{PRIVACY_NOTE}</Txt>
-              </View>)}
+            <View style={{ gap: 14 }}>
+              {RULES.map((r) => (
+                <View key={r.text} style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                  <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: t.fill, alignItems: 'center', justifyContent: 'center' }}><Icon name={r.icon} size={16} color={t.text} /></View>
+                  <Txt v="callout" style={{ flex: 1 }}>{r.text}</Txt>
+                </View>))}
+            </View>
+            <Txt v="footnote" color={t.text2}>Tip: prop your phone at chest height 2–3 m away and use the 3-second timer.</Txt>
           </Animated.View>
-
           <Err error={error} />
-          {last ? (
-            <View style={{ gap: space.s, marginTop: space.m }}>
-              <Btn title="Open camera" icon="camera" onPress={openCamera} testID="capture-camera" />
-              <Btn kind="secondary" title="Choose from library" icon="photo.on.rectangle" onPress={fromLibrary} testID="capture-library" />
-              {step > 0 && <Btn kind="plain" size="m" title="Back" onPress={() => setStep(step - 1)} />}
-            </View>
-          ) : (
-            <View style={{ flexDirection: 'row', gap: space.s, marginTop: space.m }}>
-              {step > 0 && <Btn kind="secondary" title="Back" onPress={() => setStep(step - 1)} style={{ flex: 1 }} />}
-              <Btn title="Next" onPress={() => { haptic.select(); setStep(step + 1); }} testID="capture-next" style={{ flex: 2 }} />
-            </View>
-          )}
+          <View style={{ gap: space.s }}>
+            <Btn title="Take photo" icon="camera" onPress={openCamera} testID="capture-camera" />
+            <Btn kind="secondary" title="Choose from library" icon="photo.on.rectangle" onPress={fromLibrary} testID="capture-library" />
+          </View>
         </View>
-      </View>
+      </ScrollView>
     );
   }
 
-  /* Live camera with a line-up guide and a self-timer */
+  /* Camera (or the honest fallback when there is none, or access is off) */
   if (phase === 'camera' || phase === 'nocamera') {
+    const denied = phase === 'nocamera' && perm && !perm.granted;
     return (
       <View style={{ flex: 1, backgroundColor: '#000' }}>
-        {phase === 'camera'
+        {phase === 'camera' && perm?.granted
           ? <CameraView ref={cam} style={{ flex: 1 }} facing={facing} mode="picture" onMountError={() => setPhase('nocamera')} />
-          : (
+          : phase === 'nocamera' ? (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 }}>
               <Icon name="camera" size={34} color="#FFFFFF" weight="light" />
-              <Display size={26} color="#FFFFFF" style={{ textAlign: 'center' }}>The camera isn’t available here</Display>
-              <Txt v="subhead" color="rgba(255,255,255,0.7)" style={{ textAlign: 'center' }}>Choose a photo from your library instead.</Txt>
-              <Btn title="Choose from library" icon="photo.on.rectangle" onPress={fromLibrary} style={{ marginTop: 8, backgroundColor: '#FFFFFF' }} />
-            </View>)}
-        {phase === 'camera' && (kind === 'person' ? <Silhouette top={insets.top + 70} bottom={insets.bottom + 190} /> : <Frame top={insets.top + 80} bottom={insets.bottom + 150} />)}
+              <Display size={26} color="#FFFFFF" style={{ textAlign: 'center' }}>{denied ? 'Camera access is off' : 'No camera here'}</Display>
+              <Txt v="subhead" color="rgba(255,255,255,0.7)" style={{ textAlign: 'center' }}>{denied ? 'Allow it in Settings, or use a photo you already have.' : 'Use a photo you already have instead.'}</Txt>
+              <View style={{ gap: 10, marginTop: 8, alignSelf: 'stretch', maxWidth: 340, width: '100%', alignItems: 'stretch' }}>
+                {denied && <Btn title="Open Settings" icon="gear" onPress={() => void Linking.openSettings()} style={{ backgroundColor: '#FFFFFF' }} />}
+                <Btn kind="secondary" title="Choose from library" icon="photo.on.rectangle" onPress={fromLibrary} style={{ borderColor: '#FFFFFF' }} />
+              </View>
+            </View>) : <View style={{ flex: 1 }} />}
+        {phase === 'camera' && perm?.granted && (kind === 'person' ? <Silhouette top={insets.top + 70} bottom={insets.bottom + 190} /> : <Frame top={insets.top + 80} bottom={insets.bottom + 150} />)}
 
         <View style={{ position: 'absolute', top: insets.top + 10, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <IconBtn name="xmark" label="Close" color="#FFFFFF" bg="rgba(0,0,0,0.35)" onPress={() => { clearInterval(tick.current); setCount(0); setPhase('tips'); }} />
+          <IconBtn name="xmark" label="Close" color="#FFFFFF" bg="rgba(0,0,0,0.35)"
+            onPress={() => { clearInterval(tick.current); setCount(0); if (kind === 'person') setPhase('intro'); else router.back(); }} />
           {phase === 'camera' && (
-            <View style={{ paddingVertical: 7, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.35)' }}>
-              <Txt v="footnote" color="#FFFFFF">{kind === 'person' ? 'Head below the top line, shoes above the bottom one' : 'Fit the whole piece inside the corners'}</Txt>
+            <View style={{ paddingVertical: 7, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.35)', flexShrink: 1, marginHorizontal: 8 }}>
+              <Txt v="footnote" color="#FFFFFF" numberOfLines={1}>{kind === 'person' ? 'Head below the top line, shoes above the bottom' : 'The whole piece inside the corners'}</Txt>
             </View>)}
           <View style={{ width: 38 }} />
         </View>
@@ -203,7 +207,7 @@ export default function Capture() {
             <Display size={140} color="#FFFFFF">{count}</Display>
           </Animated.View>)}
 
-        {phase === 'camera' && (
+        {phase === 'camera' && perm?.granted && (
           <View style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 18, alignItems: 'center', gap: 18 }}>
             {kind === 'person' && (
               <View style={{ flexDirection: 'row', gap: 6, padding: 4, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.35)' }}>
@@ -214,8 +218,9 @@ export default function Capture() {
                   </Pressy>
                 ))}
               </View>)}
+            {/* shutter centred; flip on the right; the left is left empty on purpose (no second way to the library) */}
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: 260 }}>
-              <IconBtn name="photo.on.rectangle" label="Choose from library" color="#FFFFFF" bg="rgba(0,0,0,0.35)" size={46} onPress={fromLibrary} />
+              <View style={{ width: 46 }} />
               <Pressy onPress={shoot} disabled={count > 0} accessibilityRole="button" accessibilityLabel={timer ? `Take photo in ${timer} seconds` : 'Take photo'} testID="capture-shutter" scaleTo={0.94}
                 style={{ width: 78, height: 78, borderRadius: 39, borderWidth: 4, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
                 <View style={{ width: 62, height: 62, borderRadius: 31, backgroundColor: count > 0 ? 'rgba(255,255,255,0.5)' : '#FFFFFF' }} />
@@ -228,48 +233,45 @@ export default function Capture() {
     );
   }
 
-  /* Review: the photo, then the check's advice (person) or a short recap (garment) */
+  /* Review: the photo, then the check */
   const checking = check.state === 'checking';
-  const advice = check.advice;
-  const good = check.state === 'done' && check.available && advice.length === 0;
+  const blocked = kind === 'garment' && check.issues.includes('no_item');
+  const good = check.state === 'done' && check.available && check.advice.length === 0;
   return (
     <ScrollView style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 28 }}>
       <View style={{ width: '100%', maxWidth: narrow, alignSelf: 'center', paddingHorizontal: space.xl, gap: space.l }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <IconBtn name="xmark" label="Close" color={t.text2} onPress={() => router.back()} size={34} />
-        </View>
-        <View style={{ borderRadius: 24, overflow: 'hidden', backgroundColor: palette.honey, height: Math.min(narrow * 1.15, 520) }}>
+        <IconBtn name="xmark" label="Close" color={t.text2} onPress={() => router.back()} size={34} />
+        <View style={{ borderRadius: 24, overflow: 'hidden', backgroundColor: STUDIO, height: Math.min(narrow * 1.15, 520), borderCurve: 'continuous' }}>
           {shot && <Image source={{ uri: shot.uri }} style={{ flex: 1 }} contentFit="contain" transition={200} />}
           {checking && (
-            <Animated.View entering={FadeIn} style={{ position: 'absolute', left: 14, bottom: 14, flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(28,27,23,0.78)' }}>
-              <Icon name="sparkles" size={14} color="#FFFFFF" />
-              <Txt v="footnote" color="#FFFFFF">Checking the photo…</Txt>
+            <Animated.View entering={FadeIn} style={{ position: 'absolute', left: 14, bottom: 14, flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.94)' }}>
+              <Spinner size={13} color={INK} width={1.5} />
+              <Txt v="footnote" color={INK}>Checking the photo…</Txt>
             </Animated.View>)}
         </View>
 
         {check.state === 'done' && (
           <Animated.View entering={FadeInDown.duration(380).easing(ease).withInitialValues(rise)} style={{ gap: space.m }}>
-            {good && <><Overline>Photo check</Overline><Display size={28}>Looks great.</Display><Txt v="subhead" color={t.text2}>{kind === 'person' ? 'Clear, well lit and full length. This should give a good result.' : 'The whole piece is clear and in frame.'}</Txt></>}
-            {check.available && advice.length > 0 && (
+            {good && <><Display size={26}>Looks great.</Display><Txt v="subhead" color={t.text2}>{kind === 'person' ? 'Clear, well lit and full length.' : 'The whole piece is clear and in frame.'}</Txt></>}
+            {check.available && check.advice.length > 0 && (
               <>
-                <Overline>Photo check</Overline>
-                <Display size={28}>Retake for a better result</Display>
-                <View style={{ gap: 10 }}>
-                  {advice.map((a, i) => (
+                <Display size={26}>{blocked ? 'We can’t see a piece here' : 'Retake for a better result'}</Display>
+                <View style={{ gap: 8 }}>
+                  {check.advice.map((a, i) => (
                     <View key={i} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
-                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t.text, marginTop: 8 }} />
+                      <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: t.text, marginTop: 9 }} />
                       <Txt v="body" style={{ flex: 1 }}>{a}</Txt>
                     </View>))}
                 </View>
-                <Txt v="footnote" color={t.text2}>{kind === 'person' ? 'You can still use this photo. Try-on works with it, the result just won’t be as good.' : 'You can still use this photo. The catalogue image just won’t be as clean.'}</Txt>
+                {!blocked && <Txt v="footnote" color={t.text2}>You can still use it; the result just won’t be as good.</Txt>}
               </>)}
-            {!check.available && <Txt v="subhead" color={t.text2}>The photo check isn’t available right now. If you followed the tips, you’re good to go.</Txt>}
+            {!check.available && <Txt v="subhead" color={t.text2}>The photo check is offline right now. If you followed the tips, you’re good to go.</Txt>}
           </Animated.View>)}
 
         <Err error={error} />
         <View style={{ flexDirection: 'row', gap: space.s }}>
           <Btn kind="secondary" title="Retake" icon="arrow.counterclockwise" onPress={retake} style={{ flex: 1 }} testID="capture-retake" />
-          <Btn title={advice.length ? 'Use anyway' : 'Use photo'} icon="checkmark" onPress={use} disabled={checking || (kind === 'person' && !check.assetId)} style={{ flex: 1.4 }} testID="capture-use" />
+          <Btn title={check.advice.length ? 'Use anyway' : 'Use photo'} icon="checkmark" onPress={use} disabled={checking || blocked || (kind === 'person' && !check.assetId)} style={{ flex: 1.4 }} testID="capture-use" />
         </View>
       </View>
     </ScrollView>

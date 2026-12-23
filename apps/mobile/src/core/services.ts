@@ -1,9 +1,25 @@
 import * as Crypto from 'expo-crypto';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { api, uploadImage } from './api';
-import type { Category, ImportPreview, Job, Me, Outfit, Quota, TryOnRequest, WardrobeItem } from './types';
+import type { Category, ImportPreview, Job, Me, Outfit, Quota, TryOnEntry, TryOnRequest, WardrobeItem } from './types';
 
 export type Picked = { uri: string; mimeType?: string; fileName?: string | null };
 const file = (p: Picked) => ({ uri: p.uri, mimeType: p.mimeType, name: p.fileName ?? 'image.jpg' });
+
+/**
+ * Downscales a photo before upload: the AI uses at most ~768 px of a piece and ~2000 px of a person, so anything
+ * bigger only costs upload time (it matters off the home Wi-Fi). Falls back to the original if resizing fails.
+ */
+async function shrink(p: Picked, maxSide: number): Promise<Picked> {
+  try {
+    const first = await ImageManipulator.manipulate(p.uri).renderAsync();
+    const big = Math.max(first.width, first.height);
+    const ctx = ImageManipulator.manipulate(p.uri);
+    if (big > maxSide) ctx.resize(first.width >= first.height ? { width: maxSide } : { height: maxSide });
+    const out = await (await ctx.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
+    return { uri: out.uri, mimeType: 'image/jpeg', fileName: 'photo.jpg' };
+  } catch { return p; }
+}
 export const newIdempotencyKey = () => Crypto.randomUUID();
 
 export const auth = {
@@ -17,8 +33,8 @@ export const profile = {
   update: (b: Partial<{ displayName: string | null; bodySetupMode: string; unitSystem: string }>) => api('/me/profile', { method: 'PUT', body: b }),
   setPreferences: (b: Partial<Me['preference']>) => api('/me/preferences', { method: 'PUT', body: b }),
   setMeasurements: (m: Record<string, number>) => api('/me/measurements', { body: m }),
-  uploadBodyPhoto: (p: Picked, purpose: 'measurement' | 'tryon') =>
-    uploadImage<{ id: string }>(`/assets?kind=${purpose === 'tryon' ? 'BODY_PHOTO_TRYON' : 'BODY_PHOTO_MEASUREMENT'}`, file(p)),
+  uploadBodyPhoto: async (p: Picked, purpose: 'measurement' | 'tryon') =>
+    uploadImage<{ id: string }>(`/assets?kind=${purpose === 'tryon' ? 'BODY_PHOTO_TRYON' : 'BODY_PHOTO_MEASUREMENT'}`, file(await shrink(p, 2000))),
   bodyPhotos: () => api<{ id: string; kind: string }[]>('/assets?kind=BODY_PHOTO_TRYON'),
   consents: () => api<Record<string, { granted: boolean }>>('/me/consents'),
   setConsent: (type: string, granted: boolean) => api('/me/consents', { body: { type, granted } }),
@@ -26,7 +42,7 @@ export const profile = {
   deleteAccount: (password: string) => api('/me', { method: 'DELETE', body: { password, confirm: 'DELETE' } }),
   deleteAsset: (id: string) => api<void>(`/assets/${id}`, { method: 'DELETE' }),
   /** Advisory check of a try-on photo, run on this machine. available=false: checker offline, show tips only. */
-  checkGarmentPhoto: (p: Picked) => uploadImage<{ available: boolean; usable?: boolean; issues: string[]; advice: string[] }>('/assets/garment-photo-check', file(p)),
+  checkGarmentPhoto: async (p: Picked) => uploadImage<{ available: boolean; usable?: boolean; issues: string[]; advice: string[] }>('/assets/garment-photo-check', file(await shrink(p, 1200))),
   checkPhoto: (id: string) => api<{ available: boolean; usable?: boolean; issues: string[]; advice: string[] }>(`/assets/${id}/photo-check`, { method: 'POST' }),
 };
 
@@ -36,7 +52,7 @@ export const wardrobe = {
     api<WardrobeItem[]>(`/wardrobe/items?${new URLSearchParams({ ...(q.category ? { category: q.category } : {}), ...(q.favorite ? { favorite: 'true' } : {}) })}`),
   get: (id: string) => api<WardrobeItem>(`/wardrobe/items/${id}`),
   addFromImage: async (p: Picked, fields: { name?: string; categorySlug?: string }) => {
-    const asset = await uploadImage<{ id: string }>('/assets?kind=GARMENT_ORIGINAL', file(p));
+    const asset = await uploadImage<{ id: string }>('/assets?kind=GARMENT_ORIGINAL', file(await shrink(p, 1200)));
     return api<{ item: WardrobeItem; jobId: string }>('/wardrobe/items', { body: { assetId: asset.id, ...fields } });
   },
   update: (id: string, b: Partial<{ name: string; brand: string | null; categorySlug: string | null; colors: string[]; pattern: string | null }>) =>
@@ -61,6 +77,13 @@ export const ai = {
   tryOn: (b: { personAssetId: string; garmentItemIds: string[]; outfitId?: string; idempotencyKey: string; useMeasurements?: boolean }) =>
     api<{ requestId: string; jobId: string; deduplicated: boolean }>('/tryon', { body: b }),
   getTryOn: (id: string) => api<TryOnRequest>(`/tryon/${id}`),
+  history: () => api<TryOnEntry[]>('/tryon'),
+  archived: () => api<TryOnEntry[]>('/tryon?archived=true'),
+  archiveTryOn: (id: string) => api<{ id: string; archivedAt: string | null }>(`/tryon/${id}/archive`, { method: 'POST' }),
+  unarchiveTryOn: (id: string) => api<{ id: string; archivedAt: string | null }>(`/tryon/${id}/unarchive`, { method: 'POST' }),
+  /** Today's look, picked on the server, and its try-on (rendered ahead of time on the home PC). */
+  today: () => api<{ day: number; outfit: { id: string } | null; tryOn: { id: string; status: 'PENDING' | 'COMPLETED' } | null; reason: string | null }>('/today'),
+  removeTryOn: (id: string) => api<void>(`/tryon/${id}`, { method: 'DELETE' }),
   job: (id: string) => api<Job>(`/jobs/${id}`),
 };
 

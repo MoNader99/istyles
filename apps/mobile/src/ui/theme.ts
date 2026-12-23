@@ -15,6 +15,14 @@ export const palette = {
 
 export type Theme = typeof light;
 
+/**
+ * The one backdrop for every image of a person (body photos, try-on results, history). The renderer paints its
+ * results on this same colour, so photos and results sit in their frames without a visible edge.
+ */
+export const STUDIO = '#ECE7DF';
+/** Resting colour of loading placeholders: a shade of the backdrop, never grey. */
+export const SKELETON = '#EFE8DC';
+
 const light = {
   dark: false,
   bg: palette.coconut,

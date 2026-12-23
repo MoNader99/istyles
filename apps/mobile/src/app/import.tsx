@@ -3,6 +3,8 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { wardrobe } from '../core/services';
 import type { ImportPreview } from '../core/types';
@@ -42,7 +44,7 @@ export default function ImportLink() {
   const images = [...new Set([...(v?.imageUrls ?? []), ...(preview?.imageUrls ?? [])])];
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ padding: space.xl, paddingTop: 30, gap: space.xl }} keyboardShouldPersistTaps="handled">
+    <KeyboardAwareScrollView bottomOffset={24} style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ padding: space.xl, paddingTop: 30, gap: space.xl }} keyboardShouldPersistTaps="handled">
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Display size={30}>From a shop link</Display>
         <IconBtn name="xmark" label="Close" color={t.text2} onPress={() => router.back()} size={32} />
@@ -75,6 +77,6 @@ export default function ImportLink() {
         </ScrollView>
         <Btn title="Add to closet" icon="checkmark" onPress={confirm} busy={busy} disabled={!image} />
       </Animated.View>}
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }

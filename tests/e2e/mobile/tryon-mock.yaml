@@ -5,7 +5,8 @@ appId: com.istyles.dev
 - runFlow: _login.yaml
 - tapOn: "Try On"
 - extendedWaitUntil:
-    visible: "See it on you."
+    visible:
+      id: "tryon-screen"
     timeout: 15000
 - waitForAnimationToEnd
 - runFlow:
