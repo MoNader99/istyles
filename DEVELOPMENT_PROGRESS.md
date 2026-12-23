@@ -42,3 +42,10 @@
 - `.env` keeps AI_PROVIDER=mock (light, deterministic). Use `scripts/ai.sh start` + `AI_PROVIDER=local` for real try-on.
 - pnpm audit: 3 advisories in Expo build tooling only; not patched (risk of breaking Expo); revisit on the next SDK.
 - Native Homebrew Postgres 17 binaries + separate data dir instead of Docker (saves RAM); Docker Compose file kept for VPS stage.
+
+## 2026-12-23 — Stylist sentences from the local model (8f97d15)
+- The rules still pick the looks. Qwen3-VL-2B (Apache-2.0, PC GPU, text-only "chat" job) rewrites each reason as one "you" sentence that names real pieces and colours and fits the weather. Endpoint: AI `/stylist/reasons`.
+- API: `writeReasons` in `apps/api/src/ai/stylist-reasons.ts`. RECOMMEND accepts optional `weather`; each suggestion carries `reason`, `ruleReason` and `reasonSource`. It falls back to the rule reasons when the PC is offline, on an error, or after 25 s. Skipped when NODE_ENV is test or AI_PROVIDER is mock.
+- Guard: temperature is given to the model as a word (cold/cool/mild/hot), and sentences that contradict it are dropped.
+- Measured: ~8–9 s for 3 looks on the founder's wardrobe. Tests: AI 55 passed / 1 skipped, API vitest 15 passed, tsc clean.
+- Known limit: the 2B model may call a warm look fine for hot weather if the rules ever choose one.
