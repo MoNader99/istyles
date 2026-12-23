@@ -1,0 +1,31 @@
+# Try-on with the mock provider: consent gate, one photo + one garment, result is labelled MOCK and carries the
+# fit disclaimer. Account needs a try-on photo and a READY garment (founder test account has both).
+appId: com.istyles.dev
+---
+- runFlow: _login.yaml
+- tapOn:
+    id: "nav-/tryon"
+- extendedWaitUntil:
+    visible:
+      id: "person-.*"
+    timeout: 15000
+- runFlow:
+    when:
+      visible:
+        id: "consent-local"
+    commands:
+      - tapOn:
+          id: "consent-local"
+- tapOn:
+    id: "person-.*"
+    index: 0
+- tapOn:
+    id: "garment-.*"
+    index: 0
+- tapOn:
+    id: "tryon-go"
+- extendedWaitUntil:
+    visible: ".*MOCK PREVIEW.*"
+    timeout: 60000
+- assertVisible: ".*does not show physical fit.*"
+- assertVisible: "Save look"

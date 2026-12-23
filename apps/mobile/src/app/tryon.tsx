@@ -33,14 +33,14 @@ export default function TryOn() {
     <Screen>
       {!consented && <>
         <Notice>Try-on processes your body photo on this local server only. Nothing is sent to an external AI provider. You can withdraw consent in Settings.</Notice>
-        <Btn title="I consent to local processing of my photos" onPress={async () => { await profile.setConsent('BODY_PHOTO_PROCESSING_LOCAL', true); await qc.invalidateQueries({ queryKey: ['consents'] }); }} />
+        <Btn title="I consent to local processing of my photos" testID="consent-local" onPress={async () => { await profile.setConsent('BODY_PHOTO_PROCESSING_LOCAL', true); await qc.invalidateQueries({ queryKey: ['consents'] }); }} />
       </>}
       <H>1. Your photo</H>
       {!photos.data?.length && <P muted>Add a try-on photo in Profile first.</P>}
-      <Row>{photos.data?.map((p) => <Pressable key={p.id} onPress={() => setPerson(p.id)} style={{ borderWidth: 3, borderColor: person === p.id ? '#333' : 'transparent' }}><AuthImage assetId={p.id} size={80} /></Pressable>)}</Row>
+      <Row>{photos.data?.map((p) => <Pressable key={p.id} testID={`person-${p.id}`} onPress={() => setPerson(p.id)} style={{ borderWidth: 3, borderColor: person === p.id ? '#333' : 'transparent' }}><AuthImage assetId={p.id} size={80} /></Pressable>)}</Row>
       <H>2. One garment (MVP)</H>
-      <Row>{items.data?.filter((i) => i.status === 'READY').map((i) => <Pressable key={i.id} onPress={() => setGarment(i.id)} style={{ borderWidth: 3, borderColor: garment === i.id ? '#333' : 'transparent' }}><AuthImage assetId={i.processedAssetId} size={80} /></Pressable>)}</Row>
-      <Btn title="Generate preview" onPress={go} busy={busy} disabled={!consented || !person || !garment} />
+      <Row>{items.data?.filter((i) => i.status === 'READY').map((i) => <Pressable key={i.id} testID={`garment-${i.id}`} onPress={() => setGarment(i.id)} style={{ borderWidth: 3, borderColor: garment === i.id ? '#333' : 'transparent' }}><AuthImage assetId={i.processedAssetId} size={80} /></Pressable>)}</Row>
+      <Btn title="Generate preview" testID="tryon-go" onPress={go} busy={busy} disabled={!consented || !person || !garment} />
       <Err error={error} />
       {result?.results.map((r) => <Notice key={r.id}>{r.disclaimer}</Notice>)}
       {result?.results.map((r) => <AuthImage key={r.assetId} assetId={r.assetId} size={300} />)}

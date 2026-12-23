@@ -1,0 +1,43 @@
+# Subflow: fresh app state, sign in with ${EMAIL}/${PASSWORD}, land on home. Includes a cold restart.
+appId: com.istyles.dev
+---
+# Fresh state. On Android, scripts/e2e-mobile.sh clears app data itself and re-writes the dev-server address
+# (10.0.2.2) that a Maestro clearState would wipe.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - launchApp:
+          clearState: true
+          clearKeychain: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - launchApp
+- extendedWaitUntil:
+    visible:
+      id: "email"
+    timeout: 60000
+- tapOn:
+    id: "email"
+- inputText: ${EMAIL}
+- tapOn:
+    id: "password"
+- inputText: ${PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "submit"
+- extendedWaitUntil:  # home screen, or iOS's "Save Password?" sheet covering it (may hide the tree on iPad)
+    visible: "Hello.*|Not Now"
+    timeout: 20000
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 3000
+# Cold restart: removes the OS save-password sheet deterministically on every device, and proves the
+# session survives an app restart (token in SecureStore).
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Hello.*"
+    timeout: 30000

@@ -1,0 +1,27 @@
+# Retailer import: unsafe URLs are rejected with a clear message; pages without product data fall back
+# to "add from image". Needs internet for example.com (a public, IANA-reserved demo page).
+appId: com.istyles.dev
+---
+- runFlow: _login.yaml
+- tapOn:
+    id: "nav-/wardrobe/import"
+- tapOn:
+    id: "import-url"
+- inputText: "http://127.0.0.1:3000/health"
+- hideKeyboard
+- tapOn:
+    id: "import-fetch"
+- extendedWaitUntil:
+    visible: "Only https URLs are allowed"
+    timeout: 15000
+- tapOn:
+    id: "import-url"
+- eraseText: 60
+- inputText: "https://example.com/"
+- hideKeyboard
+- tapOn:
+    id: "import-fetch"
+- extendedWaitUntil:
+    visible: "Could not import from this link.*"
+    timeout: 20000
+- assertVisible: "Add from image instead"

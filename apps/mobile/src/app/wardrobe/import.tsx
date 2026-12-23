@@ -33,8 +33,8 @@ export default function ImportLink() {
   const images = [...new Set([...(v?.imageUrls ?? []), ...(preview?.imageUrls ?? [])])];
   return (
     <Screen>
-      <Field label="Product link (https)" value={url} onChangeText={setUrl} keyboardType="url" placeholder="https://…" />
-      <Btn title="Fetch product" onPress={fetchPreview} busy={busy} disabled={url.length < 8} />
+      <Field label="Product link (https)" testID="import-url" value={url} onChangeText={setUrl} keyboardType="url" placeholder="https://…" />
+      <Btn title="Fetch product" testID="import-fetch" onPress={fetchPreview} busy={busy} disabled={url.length < 8} />
       <Err error={error} />
       {preview && !preview.supported && <>
         <Notice>Could not import from this link: {preview.reason}. Save a screenshot or product image and add it instead.</Notice>
