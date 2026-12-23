@@ -1,28 +1,30 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert, Platform, ScrollView, View } from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { pickFromGallery, takePhoto } from '../../../core/picker';
 import { ai, newIdempotencyKey, outfits, profile, waitForJob, wardrobe } from '../../../core/services';
 import type { TryOnRequest } from '../../../core/types';
-import { AuthImage, Btn, Display, Err, Hairline, Icon, Overline, Pressy, Screen, Txt, capWidth, haptic, useMeasuredWidth, ease, rise } from '../../../ui/kit';
-import { radius, space, tileFor, useLayout, useTheme } from '../../../ui/theme';
+import { AuthImage, Btn, Display, Err, Icon, Overline, Pressy, Screen, TextTabs, Txt, capWidth, gutterFor, haptic, useMeasuredWidth, ease, rise } from '../../../ui/kit';
+import { palette, radius, space, tileFor, useTheme } from '../../../ui/theme';
 
+const INK = '#1C1B17';
+
+/** Calm "working" veil over the stage: a breathing glyph and an honest timer. */
 function Working({ since }: { since: number }) {
-  const t = useTheme();
   const [s, setS] = useState(0);
   const p = useSharedValue(1);
   useEffect(() => { p.value = withRepeat(withSequence(withTiming(0.45, { duration: 1100, easing: Easing.inOut(Easing.sin) }), withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.sin) })), -1); }, [p]);
   useEffect(() => { const i = setInterval(() => setS(Math.round((Date.now() - since) / 1000)), 1000); return () => clearInterval(i); }, [since]);
   const a = useAnimatedStyle(() => ({ opacity: p.value }));
   return (
-    <Animated.View entering={FadeIn}>
-      <View style={{ alignItems: 'center', gap: 10, paddingVertical: 40, borderRadius: radius.l, backgroundColor: t.cardAlt }}>
-        <Animated.View style={[{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center' }, a]}><Icon name="sparkles" size={26} color={t.text} weight="light" /></Animated.View>
-        <Display size={24}>Dressing you…</Display>
-        <Txt v="footnote" color={t.text2}>{s}s · usually about a minute, processed on this Mac</Txt>
-      </View>
+    <Animated.View entering={FadeIn.duration(300)} style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(246,234,212,0.82)', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+      <Animated.View style={[{ width: 64, height: 64, borderRadius: 32, backgroundColor: '#FFFAF2', alignItems: 'center', justifyContent: 'center' }, a]}><Icon name="sparkles" size={26} color={INK} weight="light" /></Animated.View>
+      <Display size={24} color={INK}>Dressing you…</Display>
+      <Txt v="footnote" color="#6F6650">{s}s · usually about a minute, on this Mac</Txt>
     </Animated.View>
   );
 }
@@ -31,14 +33,15 @@ export default function TryOn() {
   const t = useTheme();
   const qc = useQueryClient();
   const m = useMeasuredWidth();
-  const L = useLayout();
-  const two = L.tablet && m.full >= 800;
+  const insets = useSafeAreaInsets();
   const photos = useQuery({ queryKey: ['bodyPhotos'], queryFn: profile.bodyPhotos });
   const items = useQuery({ queryKey: ['items', 'all'], queryFn: () => wardrobe.list() });
   const consents = useQuery({ queryKey: ['consents'], queryFn: profile.consents });
   const [person, setPerson] = useState<string>();
   const [garment, setGarment] = useState<string>();
+  const [cat, setCat] = useState('all');
   const [result, setResult] = useState<TryOnRequest>();
+  const [showOriginal, setShowOriginal] = useState(false);
   const [since, setSince] = useState(0);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -46,7 +49,28 @@ export default function TryOn() {
   const [error, setError] = useState<unknown>();
   const key = useRef<string>(newIdempotencyKey()); // one key per user action: double taps never double-charge
   const consented = consents.data?.BODY_PHOTO_PROCESSING_LOCAL?.granted;
-  const ready = (items.data ?? []).filter((i) => i.status === 'READY');
+  const ready = useMemo(() => (items.data ?? []).filter((i) => i.status === 'READY'), [items.data]);
+  const cats = useMemo(() => {
+    const seen = new Map<string, string>();
+    ready.forEach((i) => i.category && seen.set(i.category.slug, i.category.name));
+    return [{ value: 'all', label: 'All' }, ...[...seen].map(([value, label]) => ({ value, label }))];
+  }, [ready]);
+  const shown = cat === 'all' ? ready : ready.filter((i) => i.category?.slug === cat);
+  const piece = ready.find((i) => i.id === garment);
+  const res = result?.results[0];
+  // Start with your most recent photo on the stage, so the fitting room never opens empty.
+  useEffect(() => { if (!person && photos.data?.length) setPerson(photos.data[0].id); }, [photos.data, person]);
+
+  // Layout from the width this screen really has.
+  const g = gutterFor(m.full);
+  const cw = capWidth(m.full, 1180) - g * 2;
+  const two = cw >= 640;
+  const stageW = two ? Math.min(cw * (cw >= 900 ? 0.46 : 0.5), 560) : cw;
+  const stageH = stageW * (two ? 1.36 : 1.08);
+  const panelW = two ? cw - stageW - 36 : cw;
+  const pCols = two ? (panelW >= 480 ? 4 : 3) : 0;
+  const pieceW = pCols ? Math.floor((panelW - 10 * (pCols - 1)) / pCols) : 96;
+  const youW = two ? 84 : 72;
 
   const addPhoto = () => {
     const go = async (camera: boolean) => {
@@ -61,7 +85,7 @@ export default function TryOn() {
   };
   const generate = async () => {
     if (!person || !garment) return;
-    setBusy(true); setError(undefined); setResult(undefined); setSaved(false); setSince(Date.now());
+    setBusy(true); setError(undefined); setResult(undefined); setSaved(false); setShowOriginal(false); setSince(Date.now());
     try {
       const r = await ai.tryOn({ personAssetId: person, garmentItemIds: [garment], idempotencyKey: key.current });
       const j = await waitForJob(r.jobId);
@@ -70,100 +94,158 @@ export default function TryOn() {
       setResult(await ai.getTryOn(r.requestId)); haptic.success();
     } catch (e) { haptic.warn(); setError(e); } finally { setBusy(false); }
   };
-  const res = result?.results[0];
-  const thumbW = 112;
-  const canvasW = two ? Math.min((Math.min(m.full, 1180) - space.xl * 3) * 0.55, 620) : capWidth(m.full) - space.xl * 2;
-  const sel = (on: boolean) => ({ borderWidth: on ? 2 : 0, borderColor: t.text });
+  const pickPerson = (id: string) => { haptic.select(); setPerson(id); setResult(undefined); };
+  const pickPiece = (id: string) => { haptic.select(); setGarment(id); setResult(undefined); };
 
+  /* Consent */
   const consent = consents.data && !consented ? (
-    <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.m, paddingBottom: space.s }}>
-      <Overline>Private by design</Overline>
-      <Display size={30}>Your photos stay on this Mac.</Display>
-      <Txt v="subhead" color={t.text2}>Try-on runs on your own local server. Body photos are encrypted and never sent to an outside AI service. Turn this off any time in Me › Privacy.</Txt>
-      <Btn title="Allow private try-on" icon="lock.shield" testID="consent-local" style={{ alignSelf: 'flex-start' }}
-        onPress={async () => { await profile.setConsent('BODY_PHOTO_PROCESSING_LOCAL', true); haptic.success(); await qc.invalidateQueries({ queryKey: ['consents'] }); }} />
-      <Hairline style={{ marginTop: space.m }} />
-    </Animated.View>
-  ) : null;
-
-  const step = (n: string, title: string) => (
-    <View style={{ gap: 4 }}><Overline>{n}</Overline><Display size={26}>{title}</Display></View>
-  );
-
-  const pickers = (
-    <>
-      {step('01 · You', 'Choose your photo')}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.xl, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: 10 }}>
-        <Pressy onPress={addPhoto} accessibilityRole="button" accessibilityLabel="Add a full-body photo" testID="tryon-add-photo"
-          style={{ width: thumbW, height: thumbW * 1.4, borderRadius: radius.m, borderWidth: 1, borderColor: t.text3, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-          <Icon name={uploading ? 'hourglass' : 'plus'} size={20} color={t.text} weight="light" />
-          <Txt v="caption" color={t.text2} style={{ textAlign: 'center' }}>{uploading ? 'Uploading' : 'Add photo'}</Txt>
-        </Pressy>
-        {photos.data?.map((p) => (
-          <Pressy key={p.id} testID={`person-${p.id}`} onPress={() => { haptic.select(); setPerson(p.id); }} accessibilityRole="button" accessibilityLabel="Your photo" accessibilityState={{ selected: person === p.id }} hapticOnPress={false}>
-            <AuthImage assetId={p.id} fit="cover" style={[{ width: thumbW, height: thumbW * 1.4, borderRadius: radius.m }, sel(person === p.id)]} />
-          </Pressy>
-        ))}
-      </ScrollView>
-
-      <View style={{ height: space.m }} />
-      {step('02 · The piece', 'Pick something to try')}
-      {ready.length === 0
-        ? <Txt v="subhead" color={t.text2}>Add tops, bottoms or dresses to your closet to try them on.</Txt>
-        : <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.xl, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: 10 }}>
-          {ready.map((i) => (
-            <Pressy key={i.id} testID={`garment-${i.id}`} onPress={() => { haptic.select(); setGarment(i.id); }} accessibilityRole="button" accessibilityLabel={i.name} accessibilityState={{ selected: garment === i.id }} hapticOnPress={false}>
-              <AuthImage assetId={i.processedAssetId} bg={tileFor(t, i.id)} inset={thumbW * 0.08} style={[{ width: thumbW, height: thumbW * 1.2, borderRadius: radius.m }, sel(garment === i.id)]} />
-            </Pressy>
-          ))}
-        </ScrollView>}
-
-      <Btn title="Try it on" icon="sparkles" testID="tryon-go" onPress={generate} busy={busy} disabled={!consented || !person || !garment} style={{ marginTop: space.s }} />
-      <Err error={error} />
-      {!photos.data?.length && !res && <Txt v="footnote" color={t.text2}>Tip: a full-body photo against a plain wall gives the best results. <Txt v="footnote" color={t.text} style={{ textDecorationLine: 'underline' }} onPress={() => router.navigate('/me/body')}>Body & fit</Txt></Txt>}
-    </>
-  );
-
-  const result_ = res && !busy ? (
-    <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.m }}>
-      <View>
-        <AuthImage assetId={res.assetId} fit="contain" style={{ width: canvasW, height: canvasW * 1.5, borderRadius: radius.l }} />
-        <View style={{ position: 'absolute', top: 12, left: 12, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 999, backgroundColor: res.isMock ? 'rgba(168,116,42,0.92)' : 'rgba(28,27,23,0.75)' }}>
-          <Txt v="caption" color="#FFFFFF" style={{ fontWeight: '600', letterSpacing: 0.6 }}>{res.isMock ? 'TEST IMAGE · not real AI' : 'AI preview'}</Txt>
-        </View>
+    <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)}
+      style={{ backgroundColor: '#E9EAD9', borderRadius: 24, padding: two ? 32 : 22, gap: space.m, flexDirection: two ? 'row' : 'column', alignItems: two ? 'center' : 'stretch' }}>
+      <View style={{ flex: two ? 1 : undefined, gap: 6 }}>
+        <Overline color="#5F6047">Private by design</Overline>
+        <Display size={two ? 30 : 26} color={INK}>Your photos stay on this Mac.</Display>
+        <Txt v="subhead" color="#55563F">Try-on runs on your own local server. Body photos are encrypted and never sent to an outside AI service. Turn this off any time in Me › Privacy.</Txt>
       </View>
-      <Txt v="footnote" color={t.text2}>{res.disclaimer}</Txt>
-      <Btn kind="secondary" icon={saved ? 'checkmark' : 'bookmark'} title={saved ? 'Saved to lookbook' : 'Save to lookbook'} disabled={saved}
-        onPress={() => outfits.saveLook({ tryOnResultId: res.id }).then(() => { setSaved(true); haptic.success(); }).catch(setError)} />
+      <Btn title="Allow private try-on" icon="lock.shield" testID="consent-local" style={{ alignSelf: two ? 'center' : 'flex-start', backgroundColor: INK }}
+        onPress={async () => { await profile.setConsent('BODY_PHOTO_PROCESSING_LOCAL', true); haptic.success(); await qc.invalidateQueries({ queryKey: ['consents'] }); }} />
     </Animated.View>
   ) : null;
 
-  const placeholder = (
-    <View style={{ width: canvasW, height: canvasW * 1.4, borderRadius: radius.l, backgroundColor: t.cardAlt, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 32 }}>
-      <Display size={26} style={{ textAlign: 'center' }}>Your look appears here</Display>
-      <Txt v="subhead" color={t.text2} style={{ textAlign: 'center' }}>Choose a photo of you and a piece, then tap Try it on.</Txt>
+  /* Stage: the photo of you, the chosen piece pinned on it, then the result */
+  const showResult = res && !showOriginal;
+  const stage = (
+    <View style={{ gap: space.m }}>
+      <View style={{ width: stageW, height: stageH, borderRadius: 28, backgroundColor: palette.honey, overflow: 'hidden', borderCurve: 'continuous' }}>
+        {showResult
+          ? <AuthImage assetId={res.assetId} fit="contain" bg="transparent" style={{ width: stageW, height: stageH, borderRadius: 0 }} />
+          : person
+            ? <AuthImage assetId={person} fit="cover" anchor="top" style={{ width: stageW, height: stageH, borderRadius: 0 }} />
+            : (
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32 }}>
+                <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: '#FFFAF2', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="figure.stand" size={30} color={INK} weight="light" />
+                </View>
+                <Display size={two ? 28 : 24} color={INK} style={{ textAlign: 'center' }}>Your fitting room</Display>
+                <Txt v="subhead" color="#6F6650" style={{ textAlign: 'center', maxWidth: 280 }}>Pick a photo of you, then a piece from your closet.</Txt>
+              </View>)}
+
+        {showResult && (
+          <View style={{ position: 'absolute', bottom: 14, left: 14, paddingVertical: 6, paddingHorizontal: 11, borderRadius: 999, backgroundColor: res.isMock ? 'rgba(168,116,42,0.94)' : 'rgba(28,27,23,0.78)' }}>
+            <Txt v="caption" color="#FFFFFF" style={{ fontWeight: '600', letterSpacing: 0.6 }}>{res.isMock ? 'TEST IMAGE · not real AI' : 'AI preview'}</Txt>
+          </View>)}
+
+        {piece && !showResult && (
+          <Animated.View key={piece.id} entering={FadeInDown.duration(320).easing(ease).withInitialValues(rise)}
+            style={{ position: 'absolute', right: 14, bottom: 14, width: two ? 116 : 92, borderRadius: 18, backgroundColor: '#FFFAF2', padding: 6, gap: 4, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } }}>
+            <AuthImage assetId={piece.processedAssetId} bg={tileFor(t, piece.id)} inset={8} style={{ width: '100%', aspectRatio: 0.85, borderRadius: 13 }} />
+            <Txt v="caption" color={INK} numberOfLines={1} style={{ paddingHorizontal: 4, paddingBottom: 2 }}>{piece.name}</Txt>
+          </Animated.View>)}
+
+        {busy && <Working since={since} />}
+      </View>
+
+      {res && !busy && (
+        <Animated.View entering={FadeIn.duration(300)} style={{ gap: space.m, width: stageW }}>
+          <View style={{ flexDirection: 'row', gap: space.s }}>
+            <Btn size="m" kind="secondary" icon={saved ? 'checkmark' : 'bookmark'} title={saved ? 'Saved to lookbook' : 'Save to lookbook'} disabled={saved} style={{ flex: 1 }}
+              onPress={() => outfits.saveLook({ tryOnResultId: res.id }).then(() => { setSaved(true); haptic.success(); }).catch(setError)} />
+            <Btn size="m" kind="secondary" icon="photo" title={showOriginal ? 'Show result' : 'Original'} onPress={() => setShowOriginal((x) => !x)} />
+          </View>
+          <Txt v="footnote" color={t.text2}>{res.disclaimer}</Txt>
+        </Animated.View>)}
     </View>
   );
 
-  if (two) return (
-    <Screen onLayout={m.onLayout} maxWidth={1180}>
-      {consent}
-      <View style={{ flexDirection: 'row', gap: space.xl, alignItems: 'flex-start' }}>
-        <View style={{ flex: 1, gap: space.l, minWidth: 0 }}>{pickers}</View>
-        <View style={{ width: canvasW, gap: space.m }}>
-          {busy && <Working since={since} />}
-          {result_}
-          {!busy && !res && placeholder}
+  /* Pickers */
+  const you = (
+    <View style={{ gap: space.m }}>
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
+        <Overline>01 · You</Overline>
+        <Txt v="footnote" color={t.text} style={{ textDecorationLine: 'underline' }} onPress={() => router.navigate('/me/body')}>Body & fit</Txt>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: two ? 0 : -g, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: two ? 0 : g, gap: 10 }}>
+        <Pressy onPress={addPhoto} accessibilityRole="button" accessibilityLabel="Add a full-body photo" testID="tryon-add-photo"
+          style={{ width: youW, height: youW * 1.36, borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', borderColor: t.text3, alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+          <Icon name={uploading ? 'hourglass' : 'plus'} size={18} color={t.text} weight="light" />
+          <Txt v="caption" color={t.text2}>{uploading ? 'Uploading' : 'Add'}</Txt>
+        </Pressy>
+        {photos.data?.map((p) => (
+          <Pressy key={p.id} testID={`person-${p.id}`} onPress={() => pickPerson(p.id)} accessibilityRole="button" accessibilityLabel="Your photo" accessibilityState={{ selected: person === p.id }} hapticOnPress={false} scaleTo={0.96}>
+            <View style={{ borderRadius: 18, padding: 2, borderWidth: 2, borderColor: person === p.id ? t.text : 'transparent' }}>
+              <AuthImage assetId={p.id} fit="cover" style={{ width: youW - 8, height: youW * 1.36 - 8, borderRadius: 13 }} />
+            </View>
+          </Pressy>
+        ))}
+      </ScrollView>
+    </View>
+  );
+
+  const pieceThumb = (i: (typeof ready)[number]) => {
+    const on = garment === i.id;
+    return (
+      <Pressy key={i.id} testID={`garment-${i.id}`} onPress={() => pickPiece(i.id)} accessibilityRole="button" accessibilityLabel={i.name} accessibilityState={{ selected: on }} hapticOnPress={false} scaleTo={0.96}>
+        <View style={{ borderRadius: 18, padding: 2, borderWidth: 2, borderColor: on ? t.text : 'transparent' }}>
+          <AuthImage assetId={i.processedAssetId} bg={tileFor(t, i.id)} inset={pieceW * 0.09} style={{ width: pieceW - 8, height: (pieceW - 8) * 1.15, borderRadius: 13 }} />
         </View>
+      </Pressy>
+    );
+  };
+  const pieces = (
+    <View style={{ gap: space.m }}>
+      <Overline>02 · The piece</Overline>
+      {ready.length === 0
+        ? <Txt v="subhead" color={t.text2}>Add tops, bottoms or dresses to your closet to try them on.</Txt>
+        : <>
+          <TextTabs items={cats} value={cat} onChange={setCat} inset={!two} />
+          {pCols
+            ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>{shown.slice(0, pCols * 6).map(pieceThumb)}</View>
+            : <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -g, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: g, gap: 8 }}>{shown.map(pieceThumb)}</ScrollView>}
+        </>}
+    </View>
+  );
+
+  const cta = (
+    <View style={{ gap: space.s }}>
+      <Btn title={busy ? 'Dressing you…' : 'Try it on'} icon="sparkles" testID="tryon-go" onPress={generate} busy={busy} disabled={!consented || !person || !garment} />
+      {(!person || !garment) && <Txt v="caption" color={t.text3} style={{ textAlign: 'center' }}>{!person ? 'Choose a photo of you first.' : 'Now choose a piece.'}</Txt>}
+      <Err error={error} />
+    </View>
+  );
+
+  const header = (
+    <View style={{ gap: 4, paddingTop: Platform.OS === 'android' ? insets.top + space.l : two ? space.xl : space.l }}>
+      <Overline>Fitting room</Overline>
+      <Display size={two ? 44 : 34}>See it on you.</Display>
+    </View>
+  );
+
+  const scrim = (
+      <LinearGradient pointerEvents="none" colors={[t.bg, t.bg + '00']} locations={[0.55, 1]} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 18 }} />
+  );
+  if (two) return (
+    <>
+    <Screen onLayout={m.onLayout} maxWidth={1180} style={{ gap: 32 }}>
+      {header}
+      {consent}
+      <View style={{ flexDirection: 'row', gap: 36, alignItems: 'flex-start' }}>
+        <View style={{ width: stageW, gap: space.l }}>{stage}{cta}</View>
+        <View style={{ width: panelW, gap: 32 }}>{you}{pieces}</View>
       </View>
     </Screen>
+    {scrim}
+    </>
   );
   return (
-    <Screen onLayout={m.onLayout}>
+    <>
+    <Screen onLayout={m.onLayout} style={{ gap: 28 }}>
+      {header}
       {consent}
-      {pickers}
-      {busy && <Working since={since} />}
-      {result_}
+      {stage}
+      {pieces}
+      {cta}
+      {you}
     </Screen>
+    {scrim}
+    </>
   );
 }

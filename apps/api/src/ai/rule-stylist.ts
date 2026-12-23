@@ -39,8 +39,29 @@ export function recommendByRules(input: RecommendInput): OutfitSuggestion[] {
         if (!patterned) { score += 10; reasons.push(`solid pieces suit ${input.occasion}`); }
       }
       if (wantOuter && set.some((x) => x.category === 'outerwear')) reasons.push(`layer for ${input.season}`);
-      out.push({ itemIds: set.map((x) => x.id), score, reason: reasons.join('; ') || 'balanced combination' });
+      const reason = reasons.join('; ') || 'balanced combination';
+      out.push({ itemIds: set.map((x) => x.id), score, reason: reason[0].toUpperCase() + reason.slice(1) });
     }
   }
-  return out.sort((a, b) => b.score - a.score || a.itemIds.join().localeCompare(b.itemIds.join())).slice(0, input.count);
+  out.sort((a, b) => b.score - a.score || a.itemIds.join().localeCompare(b.itemIds.join()));
+  return diversify(out, input.count);
+}
+
+/**
+ * Best-scoring looks first, but a piece is reused across suggestions only when nothing fresher is left:
+ * pass 1 allows at most one piece already shown, pass 2 fills any remaining slots by score.
+ */
+function diversify(sorted: OutfitSuggestion[], count: number): OutfitSuggestion[] {
+  const picked: OutfitSuggestion[] = [];
+  const used = new Set<string>();
+  for (const s of sorted) {
+    if (picked.length >= count) break;
+    if (s.itemIds.filter((id) => used.has(id)).length > 1) continue;
+    picked.push(s); s.itemIds.forEach((id) => used.add(id));
+  }
+  for (const s of sorted) {
+    if (picked.length >= count) break;
+    if (!picked.includes(s)) picked.push(s);
+  }
+  return picked;
 }

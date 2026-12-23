@@ -5,9 +5,9 @@ appId: com.istyles.dev
 - runFlow: _login.yaml
 - tapOn: "Try On"
 - extendedWaitUntil:
-    visible:
-      id: "person-.*"
+    visible: "See it on you."
     timeout: 15000
+- waitForAnimationToEnd
 - runFlow:
     when:
       visible:
@@ -15,18 +15,34 @@ appId: com.istyles.dev
     commands:
       - tapOn:
           id: "consent-local"
-- tapOn:
-    id: "person-.*"
-    index: 0
+# iPhone stacks stage, pieces, button, then your photos; iPad puts the pickers beside the stage. Scroll to each.
+- scrollUntilVisible:
+    element:
+      id: "garment-.*"
+    direction: DOWN
+    timeout: 15000
 - tapOn:
     id: "garment-.*"
     index: 0
+- scrollUntilVisible:
+    element:
+      id: "person-.*"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "person-.*"
+    index: 0
+- scrollUntilVisible:
+    element:
+      id: "tryon-go"
+    direction: UP
 - tapOn:
     id: "tryon-go"
-- extendedWaitUntil:
-    visible: ".*TEST IMAGE.*"
+- scrollUntilVisible:  # the result replaces the photo on the stage
+    element: ".*TEST IMAGE.*"
+    direction: UP
     timeout: 60000
-- scrollUntilVisible:  # the result renders below the pickers; the disclaimer sits under the image
+- scrollUntilVisible:  # the disclaimer sits under the image
     element: ".*does not show physical fit.*"
     direction: DOWN
 - scrollUntilVisible:

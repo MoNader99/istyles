@@ -1,5 +1,6 @@
 // I Styles UI kit, "editorial atelier": serif display type, ink actions, hairlines instead of boxes,
 // product photos multiplied onto palette-tinted boards. iOS-first; every screen builds from these.
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
@@ -56,7 +57,11 @@ export const Hairline = ({ inset = 0, style }: { inset?: number; style?: StylePr
 };
 
 /** Readable content cap for a given available width (iPad / tablet). */
-export const capWidth = (w: number, max?: number) => Math.min(w, max ?? (w >= 1000 ? 1040 : w >= 700 ? 780 : w));
+/** Readable content width. Phones: full width. iPad portrait: full width with wide gutters. Landscape / large: capped. */
+export const capWidth = (w: number, max?: number) => Math.min(w, max ?? (w >= 1100 ? 1180 : w));
+/** Side margin: iPad-class widths get the wide iPadOS margins, phones the standard 20 pt. */
+export const gutterFor = (w: number) => (w >= 700 ? 44 : space.xl);
+export function useGutter() { return gutterFor(useWindowDimensions().width); }
 export const columnsFor = (w: number) => (w >= 1000 ? 5 : w >= 700 ? 4 : w >= 520 ? 3 : 2);
 /**
  * The width a screen really has. On iPad the sidebar, Split View and Slide Over all make it narrower than the
@@ -69,14 +74,25 @@ export function useMeasuredWidth() {
   return { full, onLayout: (e: LayoutChangeEvent) => { const w = Math.round(e.nativeEvent.layout.width); if (w !== m) setM(w); } };
 }
 
+/**
+ * Page scaffold. Honours the leading/trailing safe area, which on iPadOS 26 includes the floating sidebar, so content
+ * never sits under it. onLayout reports the width that is really available (after the sidebar, before gutters).
+ */
 export const Screen = ({ children, scroll = true, grouped, padded = true, style, onLayout, maxWidth }: { children: ReactNode; scroll?: boolean; grouped?: boolean; padded?: boolean; style?: StyleProp<ViewStyle>; onLayout?: (e: LayoutChangeEvent) => void; maxWidth?: number }) => {
   const t = useTheme();
-  const { width } = useWindowDimensions();
-  const inner = <View style={[{ width: '100%', maxWidth: capWidth(width, maxWidth), alignSelf: 'center', paddingHorizontal: padded ? space.xl : 0, gap: space.xl }, style]}>{children}</View>;
+  const mw = useMeasuredWidth();
+  const width = mw.full;
+  const inner = (
+    <SafeAreaView edges={['left', 'right']} mode="padding">
+      <View onLayout={(e) => { mw.onLayout(e); onLayout?.(e); }}>
+        <View style={[{ width: '100%', maxWidth: capWidth(width, maxWidth), alignSelf: 'center', paddingHorizontal: padded ? gutterFor(width) : 0, gap: width >= 700 ? 36 : space.xl }, style]}>{children}</View>
+      </View>
+    </SafeAreaView>
+  );
   const bg = grouped ? t.bgGrouped : t.bg;
-  if (!scroll) return <View onLayout={onLayout} style={{ flex: 1, backgroundColor: bg }}>{inner}</View>;
+  if (!scroll) return <View style={{ flex: 1, backgroundColor: bg }}>{inner}</View>;
   return (
-    <ScrollView onLayout={onLayout} style={{ backgroundColor: bg }} contentContainerStyle={{ paddingTop: space.s, paddingBottom: 64 }}
+    <ScrollView style={{ backgroundColor: bg }} contentContainerStyle={{ paddingTop: space.s, paddingBottom: 64 }}
       contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
       {inner}
     </ScrollView>
@@ -183,9 +199,10 @@ export const Toggle = ({ value, onChange, label, testID }: { value: boolean; onC
 /** Editorial text tabs: words, the active one in ink with an underline (replaces chip clusters). */
 export function TextTabs<T extends string>({ items, value, onChange, inset = true }: { items: { value: T; label: string }[]; value: T; onChange: (v: T) => void; inset?: boolean }) {
   const t = useTheme();
+  const g = useGutter();
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[{ flexGrow: 0 }, inset ? { marginHorizontal: -space.xl } : null]}
-      contentContainerStyle={{ gap: 22, paddingHorizontal: inset ? space.xl : 0 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[{ flexGrow: 0 }, inset ? { marginHorizontal: -g } : null]}
+      contentContainerStyle={{ gap: g > 30 ? 28 : 22, paddingHorizontal: inset ? g : 0 }}>
       {items.map((it) => {
         const on = it.value === value;
         return (
@@ -302,14 +319,14 @@ export const Skeleton = ({ style }: { style?: StyleProp<ViewStyle> }) => {
 };
 
 /** Private image fetched with the session token. `blend` multiplies a white-background product photo onto its board. */
-export const AuthImage = ({ assetId, size, style, fit = 'contain', bg, blend, inset = 0 }: { assetId?: string | null; size?: number; style?: StyleProp<ViewStyle>; fit?: 'contain' | 'cover'; bg?: string; blend?: boolean; inset?: number }) => {
+export const AuthImage = ({ assetId, size, style, fit = 'contain', bg, blend, inset = 0, anchor }: { assetId?: string | null; size?: number; style?: StyleProp<ViewStyle>; fit?: 'contain' | 'cover'; bg?: string; blend?: boolean; inset?: number; anchor?: 'top' | 'center' }) => {
   const t = useTheme();
   const box: StyleProp<ViewStyle> = [size ? { width: size, height: size } : null, { borderRadius: radius.m, backgroundColor: bg ?? t.cardAlt, overflow: 'hidden', borderCurve: 'continuous' }, style];
   if (!assetId) return <View style={[box, { alignItems: 'center', justifyContent: 'center' }]}><Icon name="photo" size={22} color={t.text3} weight="light" /></View>;
   return (
     <View style={blend ? [box, { overflow: 'visible' }] : box}>
       <View style={[{ position: 'absolute', top: inset, left: inset, right: inset, bottom: inset }, blend ? { mixBlendMode: 'multiply' } : null]}>
-        <Image source={{ uri: assetUrl(assetId), headers: authHeaders() }} contentFit={fit} transition={blend ? 0 : 250} cachePolicy="memory" accessibilityLabel="private image" style={{ flex: 1 }} />
+        <Image source={{ uri: assetUrl(assetId), headers: authHeaders() }} contentFit={fit} contentPosition={anchor ?? 'center'} transition={blend ? 0 : 250} cachePolicy="memory" accessibilityLabel="private image" style={{ flex: 1 }} />
       </View>
     </View>
   );
