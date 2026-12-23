@@ -113,6 +113,7 @@ export default function TryOn() {
       {!tryOn.busy && !res && (!person || !chosen.length) && <Txt v="footnote" color={t.text3} style={{ textAlign: 'center' }}>
         {!person ? 'Add a photo of you to start.' : mode === 'outfit' ? 'Choose an outfit below.' : 'Choose a piece below.'}</Txt>}
       <Err error={tryOn.error} />
+      {tryOn.notShown.length > 0 && (tryOn.busy || tryOn.result) && <Txt v="footnote" color={t.text2} testID="tryon-not-shown">Not in this try-on: {tryOn.notShown.join(', ')}</Txt>}
       {res && !tryOn.busy && <ResultActions res={res} original={original} onToggleOriginal={() => setOriginal((x) => !x)} />}
     </View>
   );

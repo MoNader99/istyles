@@ -77,6 +77,7 @@ export default function OutfitDetail() {
                 {tryOn.busy && <Dressing since={tryOn.since} pieces={tryOn.pieces} />}
               </View>
               <Err error={tryOn.error} />
+              {tryOn.notShown.length > 0 && (tryOn.busy || tryOn.result) && <Txt v="footnote" color={t.text2} testID="tryon-not-shown">Not in this try-on: {tryOn.notShown.join(', ')}</Txt>}
               {res && !tryOn.busy && <ResultActions res={res} original={original} onToggleOriginal={() => setOriginal((x) => !x)} />}
               <PersonRow value={person} onChange={(p) => { setPerson(p); tryOn.reset(); }} bleed={two ? 0 : g} />
               {!tryOn.busy && <Btn title={res ? 'Try again with this photo' : 'Try the outfit on'} icon="sparkles" kind={res ? 'secondary' : 'primary'} testID="outfit-tryon-go"
