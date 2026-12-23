@@ -15,7 +15,17 @@ from . import garment, models, render, tryon
 MAX_BYTES = 15 * 1024 * 1024
 app = FastAPI(title="I Styles local AI", version="0.1.0")
 app.include_router(render.router)
-_sem = asyncio.Semaphore(int(os.environ.get("AI_CONCURRENCY", "1")))  # one heavy job at a time
+_sem = asyncio.Semaphore(int(os.environ.get("AI_CONCURRENCY", "1")))  # one heavy job at a time on the Mac
+
+
+async def _heavy(fn):
+    """Run in a thread. When the PC GPU does the heavy part, requests run in parallel (the PC queues its own
+    jobs); only the Mac's local fallback models are limited to one at a time (16 GB of shared memory)."""
+    from . import gpu
+    if gpu.available("segment"):
+        return await asyncio.to_thread(fn)
+    async with _sem:
+        return await asyncio.to_thread(fn)
 
 
 async def read(f: UploadFile) -> bytes:
@@ -40,8 +50,7 @@ async def analyze(image: UploadFile = File(...)):
         raise
     except Exception:
         raise HTTPException(400, "invalid image")
-    async with _sem:
-        return await asyncio.to_thread(garment_ai.analyze, img)
+    return await _heavy(lambda: garment_ai.analyze(img))
 
 
 @app.post("/garment/check-photo")
@@ -58,14 +67,19 @@ async def garment_check_photo(image: UploadFile = File(...)):
 
     def work():
         return garment_check.check(img, mask_fn=lambda im: garment_ai.item_mask(im)[0])
-    async with _sem:
-        return await asyncio.to_thread(work)
+    return await _heavy(work)
 
 
 @app.post("/garment/catalog")
 async def catalog(image: UploadFile = File(...), what: str = Form("")):
-    """Clean product photo of the item. PC GPU: item isolated (BiRefNet),     redrawn as a studio product shot (FLUX.2 klein 4B). PC offline: the local cutout on a plain background."""
+    """Clean product photo of the item (cached per photo). PC GPU: item isolated (BiRefNet), redrawn as a studio product shot (FLUX.2 klein 4B). PC offline: the local cutout on a plain background."""
     data = await read(image)
+    from . import cache
+    from .render import _mime
+    ckey = cache.key("catalog", data, what)
+    hit = cache.RESULTS.get(ckey)
+    if hit is not None:
+        return Response(hit[0], media_type=_mime(hit[0]), headers={"X-Source": hit[1], "X-Cached": "1"})
 
     def work():
         from . import garment_ai, gpu, outfit_prompt
@@ -85,9 +99,10 @@ async def catalog(image: UploadFile = File(...), what: str = Form("")):
             except Exception:
                 pass
         return garment.catalog(data, garment.default_mask_fn()), "local cutout"
-    async with _sem:
-        png, src = await asyncio.to_thread(work)
-    return Response(png, media_type="image/png", headers={"X-Source": src})
+    png, src = await _heavy(work)
+    if "PC GPU" in src:
+        cache.RESULTS.put(ckey, (png, src))
+    return Response(png, media_type=_mime(png), headers={"X-Source": src})
 
 
 @app.post("/tryon")

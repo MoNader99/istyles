@@ -1,6 +1,11 @@
 # Starts the I Styles render worker on the home PC and restarts it if it exits. Close this window to stop it.
-$MAC = "http://192.168.1.9"
+$MACS = @("http://192.168.1.9", "http://100.79.220.105")   # home LAN, then the Mac's private Tailscale address
+$MAC = $MACS[0]
 $ROOT = "C:\istyles"
+# Only one worker per PC: two would load the image model twice and run out of GPU memory.
+$others = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match "worker\.ps1" }
+if ($others) { Write-Host "the I Styles worker is already running (PID $($others.ProcessId -join ', '))"; Start-Sleep 5; exit }
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 $env:PYTHONUNBUFFERED = "1"
@@ -26,10 +31,15 @@ if (-not (Test-Path "$ROOT\setup2.done")) {
     if ($LASTEXITCODE -eq 0) { New-Item "$ROOT\setup2.done" | Out-Null }
 }
 while ($true) {
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri "$MAC/pc/worker.py" -OutFile "$ROOT\worker.py"
-        Invoke-WebRequest -UseBasicParsing -Uri "$MAC/pc/worker.env" -OutFile "$ROOT\worker.env"
-    } catch { Write-Host "mac not reachable, using local copy" }
+    $got = $false
+    foreach ($m in $MACS) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri "$m/pc/worker.py" -OutFile "$ROOT\worker.py"
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Uri "$m/pc/worker.env" -OutFile "$ROOT\worker.env"
+            $got = $true; break
+        } catch {}
+    }
+    if (-not $got) { Write-Host "mac not reachable, using local copy" }
     & cmd /c "`"$ROOT\venv\Scripts\python.exe`" `"$ROOT\worker.py`" 2>&1"
     Write-Host "worker exited ($LASTEXITCODE), restarting in 5 s"
     Start-Sleep 5

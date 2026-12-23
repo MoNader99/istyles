@@ -68,9 +68,17 @@ def load():
     te = AutoModelForCausalLM.from_pretrained(path, subfolder="text_encoder", dtype=torch.bfloat16, use_kernels=False,
                                               quantization_config=TBnb(**nf4))
     pipe = Flux2KleinPipeline.from_pretrained(path, transformer=tr, text_encoder=te, torch_dtype=torch.bfloat16)
-    pipe.enable_model_cpu_offload()   # 8 GB card: the text encoder and transformer take turns on the GPU
+    # Measured on the RTX 3060 8 GB (2026-12-23): keeping text encoder + transformer resident peaks at 7.6 GB and
+    # Windows spills into shared RAM (27 s -> 82 s per image). Offload (they take turns, ~1 s of swapping) is faster.
+    if os.environ.get("RENDER_RESIDENT") == "1":
+        pipe.to("cuda")
+        pipe.resident = True
+    else:
+        pipe.enable_model_cpu_offload()
+        pipe.resident = False
     pipe.set_progress_bar_config(disable=True)
-    log(f"model loaded in {time.time() - t0:.0f}s on {torch.cuda.get_device_name(0)}")
+    log(f"model loaded in {time.time() - t0:.0f}s on {torch.cuda.get_device_name(0)} "
+        f"({'resident' if pipe.resident else 'cpu-offload'}, {torch.cuda.memory_allocated() / 2**30:.1f} GB)")
     return pipe
 
 
@@ -119,7 +127,16 @@ class Extras:
         return {"masks": [base64.b64encode(buf.getvalue()).decode()]}
 
     @torch.inference_mode()
-    def describe(self, img, prompt, max_new_tokens=300):
+    def describe(self, img, prompt, max_new_tokens=300, pipe=None):
+        # Qwen3-VL (bf16, 4.3 GB) needs the room of the resident image model: park that in RAM meanwhile.
+        parked = []
+        if pipe is not None and getattr(pipe, "resident", False):
+            free = torch.cuda.mem_get_info()[0] / 2**30
+            if free < 5.0:
+                for name in ("text_encoder", "transformer"):
+                    getattr(pipe, name).to("cpu")
+                    parked.append(name)
+                torch.cuda.empty_cache()
         self.vlm.to("cuda")
         try:
             msgs = [{"role": "user", "content": [{"type": "image", "image": img}, {"type": "text", "text": prompt}]}]
@@ -130,6 +147,8 @@ class Extras:
         finally:
             self.vlm.to("cpu")
             torch.cuda.empty_cache()
+            for name in parked:
+                getattr(pipe, name).to("cuda")
         return {"text": text}
 
 
@@ -165,7 +184,7 @@ def render(pipe, job):
                    num_inference_steps=job["steps"], guidance_scale=1.0,
                    generator=torch.Generator("cpu").manual_seed(seed)).images[0]
         buf = io.BytesIO()
-        img.save(buf, "PNG")
+        img.save(buf, "JPEG", quality=95)   # ~5x smaller than PNG to send; the Mac re-encodes the final image
         out.append({"seed": seed, "seconds": round(time.time() - t, 1),
                     "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
                     "png_b64": base64.b64encode(buf.getvalue()).decode()})
@@ -178,7 +197,7 @@ def main():
     extras = Extras()
     caps = extras.load()
     log(f"capabilities: {', '.join(caps)} (code {CODE})")
-    meta = info("cpu-offload", caps)
+    meta = info("resident" if getattr(pipe, "resident", False) else "cpu-offload", caps)
     backoff = 1
     while True:
         try:
@@ -197,7 +216,7 @@ def main():
                     log(f"job {job['id']} segment {time.time() - t0:.1f}s")
                 elif job["kind"] == "describe":
                     res = extras.describe(Image.open(io.BytesIO(base64.b64decode(job["images"][0]))).convert("RGB"),
-                                          job["prompt"], (job.get("extra") or {}).get("max_new_tokens", 300))
+                                          job["prompt"], (job.get("extra") or {}).get("max_new_tokens", 300), pipe)
                     log(f"job {job['id']} describe {time.time() - t0:.1f}s")
                 else:
                     log(f"job {job['id']} {job['kind']} {len(job['images'])} refs {job['width']}x{job['height']} seeds {job['seeds']}")

@@ -19,7 +19,7 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, Request, Uploa
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageOps
 
-from . import outfit_prompt
+from . import cache, outfit_prompt
 
 router = APIRouter()
 MAX_BYTES = 15 * 1024 * 1024
@@ -115,10 +115,18 @@ def _client_local(request: Request):
         raise HTTPException(403, "local clients only")
 
 
-async def _read_image(f: UploadFile) -> Image.Image:
+async def _read_bytes(f: UploadFile) -> bytes:
     data = await f.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "image too large")
+    return data
+
+
+async def _read_image(f: UploadFile) -> Image.Image:
+    return _decode(await _read_bytes(f))
+
+
+def _decode(data: bytes) -> Image.Image:
     try:
         im = Image.open(io.BytesIO(data))
         im.load()
@@ -135,10 +143,15 @@ def _jpeg(im: Image.Image, max_side: int, q: int = 92) -> bytes:
     return buf.getvalue()
 
 
+def _mime(data: bytes) -> str:
+    return "image/jpeg" if data[:2] == b"\xff\xd8" else "image/webp" if data[8:12] == b"WEBP" else "image/png"
+
+
 def _png_out(result: dict, fmt: str, extra: dict):
     imgs = result["images"]
     if fmt == "png":
-        return Response(base64.b64decode(imgs[0]["png_b64"]), media_type="image/png",
+        data = base64.b64decode(imgs[0].get("image_b64") or imgs[0]["png_b64"])
+        return Response(data, media_type=_mime(data),
                         headers={"X-Disclaimer": DISCLAIMER, "X-Seconds": str(imgs[0].get("seconds", ""))})
     return JSONResponse({"disclaimer": DISCLAIMER, **extra, "worker": result.get("worker", {}), "images": imgs})
 
@@ -148,7 +161,7 @@ def render_health(request: Request):
     _client_local(request)
     age = time.time() - BROKER.worker_seen if BROKER.worker_seen else None
     return {"worker_online": age is not None and age < 45, "worker_last_seen_s": None if age is None else round(age, 1),
-            "worker": BROKER.worker_info, "queued": BROKER.queue.qsize()}
+            "worker": BROKER.worker_info, "queued": BROKER.queue.qsize(), "cache": cache.stats()}
 
 
 @router.post("/render/raw")
@@ -165,10 +178,15 @@ async def render_raw(request: Request, images: list[UploadFile] = File(...), pro
 @router.post("/render/tryon")
 async def render_tryon(request: Request, person: UploadFile = File(...), garments: list[UploadFile] = File(...),
                        outfit: str = Form(...), seeds: str = Form("1,2"), steps: int = Form(4),
-                       framing: str = Form("studio"), garment_side: int = Form(768), format: str = Form("json")):
+                       framing: str = Form("studio"), garment_side: int = Form(384), person_side: int = Form(768),
+                       image_format: str = Form("png"), max_side: int = Form(0), format: str = Form("json")):
     """person photo + garment images + outfit spec (JSON list, same order as garments) -> outfit images.
 
     outfit item: {"name": "cream overshirt", "slot": "base|mid|outer|bottom|shoes|accessory", "wear": "open|closed|tucked|untucked|..."}
+    Reference sizes: garment_side / person_side px. Measured on the RTX 3060 (2026-12-23): 384 / 768 with a 768x1152
+    generation keeps the same layering, colours and details as 768 / 1248 at 832x1248, in 17.5 s instead of 44 s on
+    the GPU (19 s end to end). The real face is restored from the full-size photo afterwards. Output: image_format png|jpeg|webp,
+    max_side px (0 = full 2x size). Each image carries image_b64 + mime (png_b64 too when png).
     """
     _client_local(request)
     try:
@@ -177,26 +195,44 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
         raise HTTPException(422, f"invalid outfit: {e}")
     if len(items) != len(garments) or not 1 <= len(items) <= 6:
         raise HTTPException(422, "outfit needs 1-6 items, one per garment image, in the same order")
-    p_img = await _read_image(person)
-    g_imgs = [await _read_image(g) for g in garments]
+    image_format = image_format.lower().replace("jpg", "jpeg")
+    if image_format not in ("png", "jpeg", "webp"):
+        raise HTTPException(422, "image_format must be png, jpeg or webp")
+    max_side = 0 if not max_side else max(512, min(int(max_side), 4096))
+    side = max(256, min(int(garment_side), 1024))
+    pside = max(512, min(int(person_side), 1248))
+    p_data = await _read_bytes(person)
+    g_data = [await _read_bytes(g) for g in garments]
+    rkey = cache.key("tryon", p_data, *g_data, outfit, seeds, steps, framing, side, pside, image_format, max_side)
+    hit = cache.RESULTS.get(rkey)
+    if hit is not None:
+        res, extra = hit
+        return _png_out(res, format, {**extra, "cached": True})
     from . import person_prep
-    try:
-        framed, meta = await asyncio.to_thread(person_prep.frame, p_img, framing)
-    except ValueError as e:
-        raise HTTPException(422, str(e))
+    fkey = cache.key("frame", p_data, framing)
+    framed_meta = cache.FRAMES.get(fkey)
+    if framed_meta is None:
+        try:
+            framed_meta = await asyncio.to_thread(person_prep.frame, _decode(p_data), framing)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        cache.FRAMES.put(fkey, framed_meta)
+    framed, meta = framed_meta
+    g_imgs = [_decode(d) for d in g_data]
     prompt = outfit_prompt.build(items, framing, feet_visible=meta["feet_visible"])
-    side = max(384, min(int(garment_side), 1024))
-    refs = [_jpeg(framed, 1248, 95)] + [_jpeg(g, side) for g in g_imgs]
+    refs = [_jpeg(framed, pside, 95)] + [_jpeg(g, side) for g in g_imgs]
     job = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), _seeds(seeds))
     # Diagnostics only: no images, no garment names.
     print(f"tryon {job.id} slots={[i.slot for i in items]} feet_visible={meta['feet_visible']} "
           f"issues={meta['quality'].get('issues')} shoes_line={'take off the shoes' in prompt}", flush=True)
     res = await BROKER.run(job)
-    res["images"] = await asyncio.to_thread(_finish, framed, meta, res["images"], items, g_imgs)
-    return _png_out(res, format, {"prompt": prompt, "framing": framing, "photo_quality": meta["quality"]})
+    res["images"] = await asyncio.to_thread(_finish, framed, meta, res["images"], items, g_imgs, image_format, max_side)
+    extra = {"prompt": prompt, "framing": framing, "photo_quality": meta["quality"]}
+    cache.RESULTS.put(rkey, (res, extra))
+    return _png_out(res, format, {**extra, "cached": False})
 
 
-def _finish(framed, meta, images, items, g_imgs):
+def _finish(framed, meta, images, items, g_imgs, image_format="png", max_side=0):
     """Restore the real face, then rank by garment colour fidelity (best first)."""
     from . import outfit_score, person_prep
     slots = outfit_score.scorable_slots(items)
@@ -205,7 +241,7 @@ def _finish(framed, meta, images, items, g_imgs):
     for it in images:   # score the generated image (generation size, matches meta["mask"]) before upscaling
         im = Image.open(io.BytesIO(base64.b64decode(it["png_b64"])))
         it["check"] = outfit_score.score(im, meta, slots, g_imgs)
-    images = person_prep.restore_identity_all(framed, meta, images)
+    images = person_prep.restore_identity_all(framed, meta, images, image_format, max_side)
     images.sort(key=lambda it: (it["check"]["colour_delta_e"] is None, it["check"]["colour_delta_e"] or 0))
     for rank, it in enumerate(images, 1):
         it["rank"] = rank

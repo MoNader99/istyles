@@ -8,6 +8,7 @@ import secrets
 import numpy as np
 from PIL import Image
 
+from . import cache
 from .render import BROKER, Job
 
 
@@ -27,20 +28,32 @@ def segment(img: Image.Image) -> np.ndarray | None:
     """Foreground mask (uint8 0..255, same size as img) from BiRefNet on the PC GPU."""
     if not available("segment"):
         return None
-    try:
-        res = BROKER.run_sync(Job(secrets.token_hex(8), "segment", "", [_jpeg(img, 2048)]), 60)
-    except Exception:
-        return None
-    m = Image.open(io.BytesIO(base64.b64decode(res["masks"][0]))).convert("L").resize(img.size, Image.BILINEAR)
-    return np.asarray(m).copy()
+    data = _jpeg(img, 1024)   # BiRefNet works at 1024x1024: a larger upload only costs transfer time
+    k = cache.key("segment", data)
+    small = cache.MASKS.get(k)
+    if small is None:
+        try:
+            res = BROKER.run_sync(Job(secrets.token_hex(8), "segment", "", [data]), 60)
+        except Exception:
+            return None
+        small = np.asarray(Image.open(io.BytesIO(base64.b64decode(res["masks"][0]))).convert("L")).copy()
+        cache.MASKS.put(k, small)
+    return np.asarray(Image.fromarray(small).resize(img.size, Image.BILINEAR)).copy()
 
 
 def describe(img: Image.Image, prompt: str, max_tokens: int = 300) -> str | None:
     if not available("describe"):
         return None
-    try:
-        res = BROKER.run_sync(Job(secrets.token_hex(8), "describe", prompt, [_jpeg(img, 1024)],
-                                  extra={"max_new_tokens": max_tokens}), 120)
-    except Exception:
-        return None
-    return res.get("text")
+    data = _jpeg(img, 1024)
+    k = cache.key("describe", data, prompt, max_tokens)
+    text = cache.TEXT.get(k)
+    if text is None:
+        try:
+            res = BROKER.run_sync(Job(secrets.token_hex(8), "describe", prompt, [data],
+                                      extra={"max_new_tokens": max_tokens}), 120)
+        except Exception:
+            return None
+        text = res.get("text")
+        if text:
+            cache.TEXT.put(k, text)
+    return text

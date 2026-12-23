@@ -281,3 +281,62 @@ def test_garment_category_agrees_with_garment_word():
     assert p(name="Cream Overshirt", type="overshirt", category="tops")["category"] == "outerwear"
     assert p(name="Light Wash Jeans", type="jeans", category="tops")["category"] == "bottoms"
     assert p(name="Cream Button-Down Shirt", category="outerwear")["category"] == "outerwear"  # no rule: kept
+
+
+def test_lru_cache_evicts_oldest_by_size():
+    from istyles_ai import cache
+    c = cache.LRU("t", 1)                              # 1 MB
+    c.put("a", b"x" * 600_000); c.put("b", b"y" * 600_000)
+    assert c.get("a") is None and c.get("b") is not None
+    c.put("huge", b"z" * 2_000_000)                    # larger than the cache: not stored, nothing evicted
+    assert c.get("huge") is None and c.get("b") is not None
+    assert cache.key("a", b"1") != cache.key("a", b"2") and cache.key(b"ab", b"c") != cache.key(b"a", b"bc")
+
+
+def test_tryon_repeat_is_cached_and_jpeg_output(client, monkeypatch):
+    from istyles_ai import cache, outfit_score
+    for c in (cache.FRAMES, cache.RESULTS):
+        c.d.clear(); c.used = 0
+    frames = []
+    framed = Image.new("RGB", (person_prep.W, person_prep.H), (220, 220, 220))
+    meta = {"feet_visible": True, "quality": {"issues": [], "advice": []}}
+    monkeypatch.setattr(person_prep, "frame", lambda img, framing="studio": frames.append(1) or (framed, meta))
+    monkeypatch.setattr(person_prep, "restore_identity", lambda f, m, im: (im.resize((im.width * 2, im.height * 2)),
+                                                                          {"restored": False}))
+    monkeypatch.setattr(outfit_score, "score", lambda *a, **k: {"colour_delta_e": None})
+    jobs = []
+    gen = io.BytesIO(); framed.save(gen, "JPEG")
+    out = base64.b64encode(gen.getvalue()).decode()
+
+    def worker(n):
+        h = {"Authorization": f"Bearer {TOKEN}"}
+        for _ in range(40):
+            if len(jobs) >= n:
+                return
+            r = client.get("/worker/next?wait=1", headers=h)
+            if r.status_code == 200:
+                job = r.json(); jobs.append(job)
+                client.post(f"/worker/result/{job['id']}", headers=h, content=json.dumps(
+                    {"images": [{"seed": s, "seconds": 1.0, "png_b64": out} for s in job["seeds"]]}))
+
+    def tryon(color, fmt="jpeg"):
+        return client.post("/render/tryon", data={"outfit": json.dumps([{"name": "tee", "slot": "base"}]), "seeds": "1",
+                                                  "image_format": fmt, "max_side": "1200"},
+                           files=[("person", ("p.png", png())), ("garments", ("g.png", png(color)))])
+
+    t = threading.Thread(target=worker, args=(1,)); t.start()
+    first = tryon((1, 2, 3)); t.join()
+    assert first.status_code == 200, first.text
+    img = first.json()["images"][0]
+    assert img["mime"] == "image/jpeg" and "png_b64" not in img and max(img["width"], img["height"]) == 1200
+    assert base64.b64decode(img["image_b64"])[:2] == b"\xff\xd8" and first.json()["cached"] is False
+    # identical request: no new GPU job, no new framing
+    second = tryon((1, 2, 3))
+    assert second.json()["cached"] is True and len(jobs) == 1 and len(frames) == 1
+    assert second.json()["images"][0]["image_b64"] == img["image_b64"]
+    # another garment, same body photo: a new GPU job, but the framed photo comes from the cache
+    t = threading.Thread(target=worker, args=(2,)); t.start()
+    third = tryon((9, 9, 9), "png"); t.join()
+    assert third.status_code == 200 and len(jobs) == 2 and len(frames) == 1
+    assert third.json()["images"][0]["png_b64"] == third.json()["images"][0]["image_b64"]   # old clients
+    assert jobs[0]["images"] and len(jobs[0]["images"]) == 2

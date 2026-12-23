@@ -16,7 +16,7 @@ from PIL import Image, ImageFilter
 
 from . import cutout, models
 
-W, H = 832, 1248
+W, H = int(os.environ.get("TRYON_W", 768)), int(os.environ.get("TRYON_H", 1152))   # generation size (2:3, /16); 832x1248 measured same quality, 20% slower
 UP = 2                      # final images are UP x the generation size
 MAX_SIDE = 3000             # larger inputs are reduced first (speed; no visible loss at UP x 832 wide)
 WALL_TOP, WALL_BOTTOM, FLOOR = (234, 231, 226), (224, 220, 214), (206, 201, 194)
@@ -372,13 +372,33 @@ def restore_identity(framed: Image.Image, meta: dict, out: Image.Image) -> tuple
         "restored": True, "mode": mode, "align_cc": round(cc, 3), "shift_px": round(shift, 1), "scale": k}
 
 
-def restore_identity_all(framed: Image.Image, meta: dict, images: list[dict]) -> list[dict]:
+def restore_identity_all(framed: Image.Image, meta: dict, images: list[dict], image_format: str = "png",
+                         max_side: int = 0) -> list[dict]:
+    """Worker images (JPEG or PNG in "png_b64") -> face restored, encoded as asked (image_b64 + mime)."""
     out = []
     for it in images:
         im = Image.open(io.BytesIO(base64.b64decode(it["png_b64"]))).convert("RGB")
         fixed, info = restore_identity(framed, meta, im)
-        out.append({**it, "png_b64": b64png(fixed), "identity": info, "width": fixed.width, "height": fixed.height})
+        if max_side and max(fixed.size) > max_side:
+            fixed.thumbnail((max_side, max_side), Image.LANCZOS)
+        b64, mime = encode(fixed, image_format)
+        rec = {k: v for k, v in it.items() if k != "png_b64"}
+        rec.update({"image_b64": b64, "mime": mime, "identity": info, "width": fixed.width, "height": fixed.height})
+        if image_format == "png":
+            rec["png_b64"] = b64   # older clients read png_b64
+        out.append(rec)
     return out
+
+
+def encode(im: Image.Image, image_format: str = "png") -> tuple[str, str]:
+    buf = io.BytesIO()
+    if image_format == "jpeg":
+        im.save(buf, "JPEG", quality=90, optimize=True, progressive=True)
+    elif image_format == "webp":
+        im.save(buf, "WEBP", quality=88, method=4)
+    else:
+        im.save(buf, "PNG", optimize=False, compress_level=3)
+    return base64.b64encode(buf.getvalue()).decode(), f"image/{image_format}"
 
 
 def b64png(im: Image.Image) -> str:

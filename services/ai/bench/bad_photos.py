@@ -16,7 +16,7 @@ def main():
         t = time.time()
         try:
             r = post("/render/tryon", {"outfit": json.dumps(items), "seeds": os.environ.get("SEEDS", "1"),
-                                       "garment_side": "512"}, [("person", p)] + [("garments", it["file"]) for it in spec])
+                                       "garment_side": os.environ.get("GSIDE", "384"), "person_side": os.environ.get("PSIDE", "768")}, [("person", p)] + [("garments", it["file"]) for it in spec])
         except Exception as e:
             print(name, "FAILED", getattr(e, "read", lambda: b"")()[:300] or e, flush=True); continue
         best = r["images"][0]
