@@ -25,3 +25,4 @@
 | Outfits & looks | `GET/POST /v1/outfits`, `GET/PATCH/DELETE /v1/outfits/{id}`, `GET/POST /v1/looks`, `DELETE /v1/looks/{id}` |
 | Try-on | `POST /v1/tryon` (1 garment, needs consent), `GET /v1/tryon`, `GET /v1/tryon/{id}` (`isMock`, `disclaimer`) |
 | Stylist | `POST /v1/recommendations` |
+| Pose suggestions | `POST /v1/poses` {personAssetId, poses?} -> job; result.suggestions [{assetId, pose, label, identityScore}]; `POST /v1/poses/:assetId/keep` (becomes a try-on photo); discard with `DELETE /v1/assets/:id`. Unkept suggestions are removed after 24 h. |

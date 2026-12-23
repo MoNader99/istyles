@@ -113,6 +113,7 @@ enum AssetKind {
   GARMENT_ORIGINAL
   GARMENT_PROCESSED
   TRYON_RESULT
+  BODY_POSE_SUGGESTION // AI pose suggestion of a body photo; becomes BODY_PHOTO_TRYON when the user keeps it
 }
 
 enum AssetStatus {
@@ -296,6 +297,7 @@ enum JobType {
   GARMENT_PROCESS
   TRYON
   RECOMMEND
+  POSE_SUGGEST
 }
 
 enum JobStatus {

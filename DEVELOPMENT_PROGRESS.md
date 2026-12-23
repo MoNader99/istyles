@@ -61,3 +61,19 @@
 - Pending:
   - PC worker changes (keep FASHN loaded beside the small models, preload it at start) are in `.local/worker-fashn-app.patch`. They are not deployed, because the PC could not fetch new code over Tailscale (gateway fix in c003f89).
   - Not built yet: MediaPipe pose detection, body-pose generation, and the local try-on check.
+
+## 2026-12-23 — Pose detection and pose suggestions (f5f13f7 + API)
+- `services/ai/istyles_ai/pose.py`, running on the Mac:
+  - MediaPipe Pose Landmarker (Apache-2.0, `weights/mediapipe`) at 15 ms per photo.
+  - OpenCV SFace (Apache-2.0, `weights/sface`) for the identity check.
+- `POST /pose/detect` returns facing, arms and full-body data.
+- `/render/check-photo` now adds pose advice: side-on, back turned, arms crossed or raised.
+- `POST /render/poses`:
+  - generates up to 5 suggestions and skips poses the photo already shows;
+  - keeps each image only if MediaPipe sees the requested pose AND SFace scores it ≥ 0.363 against the photo.
+  - Generation uses FLUX on the PC, with the real face restored. Nano Banana is used only with the user's `BODY_PHOTO_EXTERNAL_AI` consent and the paid tier.
+- Measured on the founder's photo: 4 poses in 68 s, 3 kept, identity 0.87–0.93. "Straight on" failed, because FLUX kept the hands in the pockets.
+- API: `POST /v1/poses` (job `POSE_SUGGEST`) and `POST /v1/poses/:assetId/keep`.
+  - New asset kind `BODY_POSE_SUGGESTION`; migration `20261223160000_pose_suggestions` adds two enum values.
+- Tests: AI 77 passed and 1 skipped; API unit tests 18 passed; e2e 39 passed. Database backup: `.local/backups/pre-pose-202612231758.dump`.
+- The mobile screen is not built. Contract: see API_DOCUMENTATION.md.

@@ -24,6 +24,7 @@ import { OutfitsController } from './outfits/outfits.controller.js';
 import { TryOnService } from './tryon/tryon.service.js';
 import { TryOnController } from './tryon/tryon.controller.js';
 import { RecommendationsController, RecommendationsService } from './recommendations/recommendations.js';
+import { PosesController, PosesService } from './poses/poses.js';
 import { AccountController } from './account/account.controller.js';
 import { TodayController } from './today/today.controller.js';
 import { TodayService } from './today/today.service.js';
@@ -37,10 +38,10 @@ import { TodayService } from './today/today.service.js';
   ],
   controllers: [
     HealthController, AuthController, AssetsController, ProfileController, ConsentController, BillingController,
-    JobsController, WardrobeController, OutfitsController, TryOnController, RecommendationsController, AccountController, TodayController,
+    JobsController, WardrobeController, OutfitsController, TryOnController, RecommendationsController, PosesController, AccountController, TodayController,
   ],
   providers: [
-    AuthService, AssetsService, ConsentService, QuotaService, JobsService, WardrobeService, TryOnService, RecommendationsService, TodayService,
+    AuthService, AssetsService, ConsentService, QuotaService, JobsService, WardrobeService, TryOnService, RecommendationsService, PosesService, TodayService,
     { provide: StorageDriver, useClass: LocalFsStorageDriver },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
