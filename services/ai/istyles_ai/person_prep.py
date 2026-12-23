@@ -350,6 +350,11 @@ def restore_identity(framed: Image.Image, meta: dict, out: Image.Image) -> tuple
     zx0, zy0, zx1, zy1 = _zone((fx, fy, fw, fh), dst.shape)
     mask = np.zeros((hgt, wid), np.float32)
     mask[zy0:zy1, zx0:zx1] = m_w[zy0:zy1, zx0:zx1]
+    # only a soft oval around the head: a rectangle also carried hood and collar edges from the photo, which showed
+    # as a grey block at the neck once the clothes changed (2026-12-23)
+    head = np.zeros((hgt, wid), np.float32)
+    cv2.ellipse(head, (int(fx + fw / 2), int(fy + fh * 0.42)), (int(fw * 0.66), int(fh * 0.80)), 0, 0, 360, 1.0, -1)
+    mask *= cv2.GaussianBlur(head, (0, 0), max(1.0, 0.07 * fw))
     yy = np.arange(hgt, dtype=np.float32)[:, None]
     chin, fade = fy + 1.02 * fh, 0.12 * fh
     mask *= np.clip((chin - yy) / fade, 0, 1)
@@ -363,8 +368,9 @@ def restore_identity(framed: Image.Image, meta: dict, out: Image.Image) -> tuple
     sel = core.astype(bool)
     ms, ss = lab_s[sel].mean(0), lab_s[sel].std(0) + 1e-3
     md, sd = lab_d[sel].mean(0), lab_d[sel].std(0) + 1e-3
-    gain = np.clip(sd / ss, 0.7, 1.4)
-    lab_t = (lab_s - ms) * gain + md
+    # gentle match to the new light: a full transfer (gain up to 1.4, the whole mean shift) made faces harsh and dark
+    gain = np.clip(sd / ss, 0.9, 1.1)
+    lab_t = (lab_s - ms) * gain + ms + 0.6 * (md - ms)
     src_t = cv2.cvtColor(np.clip(lab_t, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
     mode = "full"
     if meta.get("face_soft"):
@@ -373,17 +379,52 @@ def restore_identity(framed: Image.Image, meta: dict, out: Image.Image) -> tuple
         src_t = cv2.GaussianBlur(src_t, (0, 0), sig) + (dst - cv2.GaussianBlur(dst, (0, 0), sig))
         mode = "structure"
     res = dst * (1 - mask[..., None]) + src_t * mask[..., None]
-    return Image.fromarray(np.clip(res, 0, 255).astype(np.uint8)), {
-        "restored": True, "mode": mode, "align_cc": round(cc, 3), "shift_px": round(shift, 1), "scale": k}
+    info = {"restored": True, "mode": mode, "align_cc": round(cc, 3), "shift_px": round(shift, 1), "scale": k}
+    return Image.fromarray(np.clip(res, 0, 255).astype(np.uint8)), info
+
+
+def natural_or_restored(framed: Image.Image, meta: dict, out: Image.Image, eyewear: bool = False) -> tuple[Image.Image, dict]:
+    """The generated face, kept whole when it is verifiably the same person with the same facial hair: the model drew
+    it from a close-up of the face (face_reference), so it fits the new light and wears the outfit's glasses
+    naturally. Pasting the photo's face is the fallback only; a pasted face cannot wear glasses, so with eyewear it is
+    marked and ranked last. (A paste around generated glasses was tried and looked stitched, 2026-12-23.)"""
+    from . import pose
+    k = UP if meta.get("hires") is not None else 1
+    whole = upscale(out, k) if k > 1 else out
+    ref = meta.get("hires") if meta.get("hires") is not None else framed
+    ident = pose.same_person(ref, whole)
+    hair = pose.facial_hair_kept(ref, whole)
+    if ident.get("same") is True and hair.get("ok") is True:
+        return whole, {"restored": False, "natural": True, "identity_score": ident.get("score")}
+    fixed, info = restore_identity(framed, meta, out)
+    return fixed, {**info, "natural_rejected": {"identity": ident.get("score"), "facial_hair": hair.get("ok")},
+                   **({"glasses_lost": True} if eyewear and info.get("restored") else {})}
+
+
+def face_reference(meta: dict, framed: Image.Image, side: int = 512) -> Image.Image | None:
+    """A sharp close-up of the face (from the full-size photo) for the generator to copy the face from."""
+    face = meta.get("face")
+    if face is None:
+        return None
+    x, y, w, h = face
+    k = UP if meta.get("hires") is not None else 1
+    src = meta["hires"] if k > 1 else framed
+    cx, cy, r = (x + w / 2) * k, (y + h * 0.45) * k, max(w, h) * 0.95 * k
+    box = (int(max(0, cx - r)), int(max(0, cy - r)), int(min(src.width, cx + r)), int(min(src.height, cy + r)))
+    crop = src.crop(box).convert("RGB")
+    if min(crop.size) < 48:
+        return None
+    crop.thumbnail((side, side), Image.LANCZOS)
+    return crop
 
 
 def restore_identity_all(framed: Image.Image, meta: dict, images: list[dict], image_format: str = "png",
-                         max_side: int = 0, stage: bool = True) -> list[dict]:
+                         max_side: int = 0, stage: bool = True, eyewear: bool = False) -> list[dict]:
     """Worker images (JPEG or PNG in "png_b64") -> face restored, encoded as asked (image_b64 + mime)."""
     out = []
     for it in images:
         im = Image.open(io.BytesIO(base64.b64decode(it["png_b64"]))).convert("RGB")
-        fixed, info = restore_identity(framed, meta, im)
+        fixed, info = natural_or_restored(framed, meta, im, eyewear)
         if stage:
             fixed = restage(fixed)
         if max_side and max(fixed.size) > max_side:

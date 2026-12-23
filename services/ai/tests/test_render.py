@@ -301,7 +301,7 @@ def test_tryon_repeat_is_cached_and_jpeg_output(client, monkeypatch):
     framed = Image.new("RGB", (person_prep.W, person_prep.H), (220, 220, 220))
     meta = {"feet_visible": True, "quality": {"issues": [], "advice": []}}
     monkeypatch.setattr(person_prep, "frame", lambda img, framing="studio": frames.append(1) or (framed, meta))
-    monkeypatch.setattr(person_prep, "restore_identity", lambda f, m, im: (im.resize((im.width * 2, im.height * 2)),
+    monkeypatch.setattr(person_prep, "restore_identity", lambda f, m, im, **k: (im.resize((im.width * 2, im.height * 2)),
                                                                           {"restored": False}))
     monkeypatch.setattr(outfit_score, "score", lambda *a, **k: {"colour_delta_e": None})
     monkeypatch.setattr(person_prep, "restage", lambda im: im)

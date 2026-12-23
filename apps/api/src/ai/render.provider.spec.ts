@@ -23,6 +23,10 @@ describe('outfitSpec', () => {
       ['Leather loafers', 'shoes', ''], ['Leather belt', 'accessory', ''], ['Wool blend knit jumper', 'mid', 'burgundy'],
     ]);
   });
+  it('of two outer pieces the long coat stays on top and the cropped jacket goes under it', () => {
+    const spec = outfitSpec([g('outerwear', 'Classic trench coat'), g('outerwear', 'Faux fur jacket')]).map((s) => [s.item.name, s.item.slot]);
+    expect(spec).toEqual([['Classic trench coat', 'outer'], ['Faux fur jacket', 'mid']]);
+  });
   it('dresses and modest wear are full-body pieces; activewear trousers are bottoms', () => {
     expect(outfitSpec([g('dresses', 'Midi dress')])[0].item.slot).toBe('full');
     expect(outfitSpec([g('modestwear', 'Abaya')])[0].item.slot).toBe('full');

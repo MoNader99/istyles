@@ -9,6 +9,8 @@ type Garment = TryOnInput['garments'][number];
 
 const BOTTOM_WORDS = /trouser|pant|jean|short|skirt|legging|jogger|chino|cargo/i;
 const MID_WORDS = /sweater|jumper|cardigan|knit|hoodie|sweatshirt|fleece|vest|gilet|polo/i;
+/** Of two outer pieces, the longer coat goes on top: a cropped jacket sits under a trench, never over it. */
+const LONG_COAT = /trench|overcoat|coat|parka|duster|maxi|long|knee|mac\b|puffer/i;
 
 /** Wardrobe category (+ name for mixed categories) -> the renderer's outfit slot. */
 export function slotFor(g: Pick<Garment, 'category' | 'name'>, topsSoFar: number): Slot {
@@ -32,12 +34,19 @@ export function outfitSpec(garments: Garment[]) {
   const order = garments.map((g, i) => ({ g, i, knit: MID_WORDS.test(g.name ?? '') }));
   order.sort((a, b) => Number(a.knit) - Number(b.knit) || a.i - b.i);
   let tops = 0;
-  return order.map(({ g }) => {
-    const slot = slotFor(g, tops);
+  const out = order.map(({ g }) => {
+    const slot: Slot = slotFor(g, tops);
     if (slot === 'base' || slot === 'mid') tops++;
     const details = (g.details ?? '').trim().slice(0, 140);
     return { g, item: { name: g.name?.trim() || g.category || 'garment', slot, color: g.colors?.[0] ?? '', ...(details && { details }) } };
   });
+  const outers = out.filter((x) => x.item.slot === 'outer');
+  if (outers.length > 1) {
+    const len = (x: (typeof out)[number]) => (LONG_COAT.test(`${x.item.name} ${x.g.details ?? ''}`) ? 1 : 0);
+    const top = outers.reduce((a, b) => (len(b) > len(a) ? b : a));          // the longest coat stays outermost
+    for (const x of outers) if (x !== top) x.item.slot = 'mid';              // the rest are worn under it
+  }
+  return out;
 }
 
 /**
@@ -66,6 +75,8 @@ export class RenderTryOnProvider extends LocalAiProvider {
     fd.append('format', 'json');
     fd.append('image_format', 'webp'); // smallest at equal quality; the sanitizer keeps it WebP
     fd.append('max_side', '1536');
+    fd.append('garment_side', '512');   // quality first: sharper garment and face references (measured 2026-12-23)
+    fd.append('person_side', '1024');
     fd.append('rules', JSON.stringify({ base_layer: input.rules?.baseLayer ?? '', hijab: input.rules?.hijab ?? false }));
     const r = await fetch(`${env().LOCAL_AI_URL}/render/tryon`, { method: 'POST', body: fd, signal });
     if (r.status === 422) {

@@ -54,8 +54,16 @@ def _desc(it: Item, img: int) -> str:
     return (f"the {name} from image {img}" + (f" ({it.details})" if it.details else "") + (f", {w}" if w else ""))
 
 
+EYEWEAR = re.compile(r"glasses|sunnies|shades|eyewear|spectacles", re.I)
+
+# The photo's pose (hands in trouser pockets, hands on hips) rarely suits a new outfit: the result shows it standing
+# naturally so every piece hangs and is visible. The head keeps its position.
+POSE = ("Pose: standing upright facing the camera in a natural fashion pose that shows the whole outfit, arms relaxed "
+        "down at the sides with the hands free and visible, so every garment hangs naturally and nothing hides it. ")
+
+
 def build(items: list[Item], framing: str = "studio", feet_visible: bool = True, rules=None,
-          cover: dict | None = None) -> str:
+          cover: dict | None = None, face_image: int | None = None) -> str:
     """rules: modesty.Rules (dress rules); cover: {"top": colour, "legs": colour} modest layering pieces (hijab)."""
     from . import modesty
     rules = rules or modesty.Rules()
@@ -75,13 +83,18 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
     for n, it in enumerate(tops):
         if n == 0 and cover.get("top"):
             where = "Worn over the layering top"
+        elif n == 0 and it.slot in ("mid", "outer"):
+            # a jacket with no top under it: "on the skin" made the model open it over a bare chest (2026-12-23)
+            where = "Innermost layer, worn closed and fastened up to its collar so it fully covers the chest like a top"
         elif n == 0:
             where = "Innermost layer, worn directly on the skin with nothing underneath it (no t-shirt below)"
         else:
             under = tops[n - 1].name
+            # a coat over another jacket is drawn open: closed, the model fused the two (fur became the coat lining)
+            is_open = it.wear in ("open", "half-zip") or (it.slot == "outer" and tops[n - 1].slot in ("mid", "outer") and not it.wear)
             where = (f"Worn on top of the {under}" +
-                     (f"; it is open, so the {under} stays clearly visible down the middle of the chest"
-                      if it.wear in ("open", "half-zip") else ""))
+                     (f"; it is open, so the {under} stays clearly visible down the middle of the chest as its own "
+                      f"separate garment" if is_open else ""))
         lines.append(f"- {where}: {_desc(it, idx[id(it)])}.")
     for it in items:
         if it.slot == "full":
@@ -123,9 +136,11 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
     return (
         "Edit image 1. Change only the clothes of the person in image 1. Everything else must stay exactly as in image 1: "
         f"the same person with the identical face, eyes, nose, mouth, {head}, skin tone and expression, the same "
-        "body shape, build, height and proportions, the same pose, arms, hands and framing, the same background "
+        "body shape, build, height and proportions, the same head position and framing, the same background "
         "and lighting.\n"
-        "Remove " + (f"the clothes the person wears in image 1 except their {' and '.join(keep)}" if keep
+        + (f"Image {face_image} is a close-up of this person's face: draw the face exactly like it, the same eyes, "
+           "eyebrows, nose, lips, jawline and skin, at the size and angle of the head in image 1.\n" if face_image else "")
+        + "Remove " + (f"the clothes the person wears in image 1 except their {' and '.join(keep)}" if keep
                      else "all of the clothes the person wears in image 1")
         + " and dress them in this outfit, layered from the inside out:\n" + "\n".join(lines) + "\n"
         "Copy every garment exactly from its reference image: the same colour, fabric, knit or weave texture, pattern, "
@@ -134,7 +149,8 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
         f"not listed: no extra t-shirt, vest, scarf, hat or belt. They wear only: {listed}. "
         + (f"Keep each colour separate: {'; '.join(colours)}. " if colours else "")
         + "Natural fit and folds for their build. "
-        + ("They stand naturally with both feet on the ground. " if feet_visible else "")
+        + POSE
+        + ("Both feet stand on the ground. " if feet_visible else "")
         + "Photorealistic, sharp, natural skin texture, no text."
     )
 

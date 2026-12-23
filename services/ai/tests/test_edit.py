@@ -85,7 +85,7 @@ def person(monkeypatch):
     seen = []
     framed = Image.new("RGB", (person_prep.W, person_prep.H), (220, 220, 220))
     monkeypatch.setattr(person_prep, "frame", lambda img, framing="studio": (framed, {}))
-    monkeypatch.setattr(person_prep, "restore_identity", lambda f, m, im: (im, {"restored": False}))
+    monkeypatch.setattr(person_prep, "restore_identity", lambda f, m, im, **k: (im, {"restored": False}))
     monkeypatch.setattr(providers, "image_task", lambda task, prompt, imgs, **k: (seen.append((task, prompt, k)), (png(), {"provider": "local", "model": "local"}))[1])
     state = {"same": True, "hair": True, "dress": {"ok": True}}
     monkeypatch.setattr(pose, "same_person", lambda a, b: {"same": state["same"], "score": 0.8})

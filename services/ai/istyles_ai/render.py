@@ -181,7 +181,7 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
                        outfit: str = Form(...), seeds: str = Form("1,2"), steps: int = Form(4),
                        framing: str = Form("studio"), garment_side: int = Form(384), person_side: int = Form(768),
                        image_format: str = Form("webp"), max_side: int = Form(0), format: str = Form("json"),
-                       rules: str = Form("")):
+                       rules: str = Form(""), engine: str = Form("")):
     """person photo + garment images + outfit spec (JSON list, same order as garments) -> outfit images.
 
     rules: {"base_layer": ""|"boxers"|"bra_briefs", "hijab": bool} from the user's profile (modesty.py). Every result
@@ -210,7 +210,7 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
     pside = max(512, min(int(person_side), 1248))
     p_data = await _read_bytes(person)
     g_data = [await _read_bytes(g) for g in garments]
-    rkey = cache.key("tryon", p_data, *g_data, outfit, seeds, steps, framing, side, pside, image_format, max_side, rules)
+    rkey = cache.key("tryon", p_data, *g_data, outfit, seeds, steps, framing, side, pside, image_format, max_side, rules, engine)
     hit = cache.RESULTS.get(rkey)
     if hit is not None:
         res, extra = hit
@@ -220,7 +220,7 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
 
     async def make(cover: dict):
         # FASHN replaces the whole top area, so it cannot put a layering piece under a garment: FLUX dresses those
-        if tryon_engine() == "fashn" and not any(cover.values()):
+        if (engine or tryon_engine()) == "fashn" and not any(cover.values()):
             res, extra = await _fashn_tryon(p_data, g_data, items, image_format, max_side)
             if res is not None:
                 return res, extra
@@ -267,15 +267,20 @@ async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds,
             raise HTTPException(422, str(e))
         cache.FRAMES.put(fkey, framed_meta)
     framed, meta = framed_meta
-    prompt = outfit_prompt.build(items, framing, feet_visible=meta["feet_visible"], rules=dress, cover=cover)
-    refs = [_jpeg(framed, pside, 95)] + [_jpeg(g, side) for g in g_imgs]
+    face = person_prep.face_reference(meta, framed)
+    prompt = outfit_prompt.build(items, framing, feet_visible=meta["feet_visible"], rules=dress, cover=cover,
+                                 face_image=len(items) + 2 if face is not None else None)
+    refs = [_jpeg(framed, pside, 95)] + [_jpeg(g, side) for g in g_imgs] + ([_jpeg(face, 512, 95)] if face is not None else [])
     job = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), _seeds(seeds))
     # Diagnostics only: no images, no garment names.
     print(f"tryon {job.id} slots={[i.slot for i in items]} feet_visible={meta['feet_visible']} "
           f"issues={meta['quality'].get('issues')} shoes_line={'take off the shoes' in prompt}", flush=True)
     res = await BROKER.run(job)
     res["images"] = await asyncio.to_thread(_finish, framed, meta, res["images"], items, g_imgs, image_format, max_side)
-    print(f"tryon {job.id} identity={[{k: v for k, v in (im.get('identity') or {}).items() if k in ('restored', 'reason', 'cc')} for im in res['images']]}", flush=True)
+    print(f"tryon {job.id} ranked=" + str([{"seed": im.get("seed"), "face": "natural" if (im.get("identity") or {}).get("natural") else
+          "pasted" if (im.get("identity") or {}).get("restored") else "none",
+          "check": {k: v for k, v in (im.get("outfit_check") or {}).items() if k != "missing"},
+          "missing": len((im.get("outfit_check") or {}).get("missing") or [])} for im in res["images"]]), flush=True)
     return res, {"prompt": prompt, "framing": framing, "photo_quality": meta["quality"]}
 
 
@@ -288,8 +293,23 @@ def _finish(framed, meta, images, items, g_imgs, image_format="png", max_side=0)
     for it in images:   # score the generated image (generation size, matches meta["mask"]) before upscaling
         im = Image.open(io.BytesIO(base64.b64decode(it["png_b64"])))
         it["check"] = outfit_score.score(im, meta, slots, g_imgs)
-    images = person_prep.restore_identity_all(framed, meta, images, image_format, max_side)
-    images.sort(key=lambda it: (it["check"]["colour_delta_e"] is None, it["check"]["colour_delta_e"] or 0))
+    eyewear = any(it.slot == "accessory" and outfit_prompt.EYEWEAR.search(it.name) for it in items)
+    images = person_prep.restore_identity_all(framed, meta, images, image_format, max_side, eyewear=eyewear)
+    # her real face first: a version whose face could not be restored is never ranked above one that was
+    # verified natural face first (the founder's pick), then the pasted real face, then unverified
+    from . import outfit_check
+    for it in images:   # every listed piece really there, chest covered (local vision model; None when offline)
+        im = Image.open(io.BytesIO(base64.b64decode(it["image_b64"]))).convert("RGB")
+        it["outfit_check"] = outfit_check.check(im, items)
+    def complete(it):
+        oc = it.get("outfit_check")
+        return (0, 0) if oc is None else (oc["of"] - oc["present"], 1 if oc.get("chest_uncovered") else 0)
+    # the whole outfit first, then a verified generated face, then the photo's face pasted back (glasses lost last)
+    images.sort(key=lambda it: (complete(it), 0 if (it.get("identity") or {}).get("natural") else 1 if (it.get("identity") or {}).get("restored") else 2,
+                                bool((it.get("identity") or {}).get("glasses_lost")),
+                                it["check"]["colour_delta_e"] is None, it["check"]["colour_delta_e"] or 0))
+    ok = [it for it in images if (it.get("identity") or {}).get("restored") or (it.get("identity") or {}).get("natural")]
+    images = ok or images          # a version with an unverified face is shown only when there is no other
     for rank, it in enumerate(images, 1):
         it["rank"] = rank
     return images

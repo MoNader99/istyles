@@ -104,7 +104,7 @@ def client(monkeypatch):
     framed = Image.new("RGB", (person_prep.W, person_prep.H), (220, 220, 220))
     meta = {"feet_visible": True, "quality": {"issues": [], "advice": []}}
     monkeypatch.setattr(person_prep, "frame", lambda img, framing="studio": (framed, meta))
-    monkeypatch.setattr(person_prep, "restore_identity", lambda f, m, im: (im, {"restored": False}))
+    monkeypatch.setattr(person_prep, "restore_identity", lambda f, m, im, **k: (im, {"restored": False}))
     monkeypatch.setattr(outfit_score, "score", lambda *a, **k: {"colour_delta_e": None})
     with TestClient(app, client=("127.0.0.1", 5000)) as c:
         yield c
