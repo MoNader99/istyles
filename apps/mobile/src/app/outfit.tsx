@@ -5,7 +5,7 @@ import { Alert, Pressable, ScrollView, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { outfits, wardrobe } from '../core/services';
-import { Btn, Display, EmptyState, Err, Field, IconBtn, ItemTile, Overline, TextTabs, Txt, columnsFor, haptic, useMeasuredWidth } from '../ui/kit';
+import { Btn, Display, EmptyState, Err, Field, IconBtn, ItemTile, Overline, TextTabs, Txt, columnsFor, haptic, useMeasuredWidth, ease } from '../ui/kit';
 import { radius, space, useTheme } from '../ui/theme';
 import { Collage } from '../ui/collage';
 
@@ -59,7 +59,7 @@ export default function OutfitBuilder() {
         </Pressable>
       </View>
       <ScrollView contentContainerStyle={{ padding: pad, paddingTop: space.s, gap: space.l, paddingBottom: insets.bottom + 40, width: "100%", maxWidth: 900, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
-        <Animated.View layout={LinearTransition.springify().damping(20)} style={{ alignSelf: 'center' }}>
+        <Animated.View layout={LinearTransition.duration(260).easing(ease)} style={{ alignSelf: 'center' }}>
           {sel.length === 0
             ? <View style={{ width: Math.min(avail, 420), height: Math.min(avail, 420) * 0.8, borderRadius: radius.l, backgroundColor: t.cardAlt, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 24 }}>
               <Display size={24} style={{ textAlign: 'center' }}>Your look, laid out</Display>

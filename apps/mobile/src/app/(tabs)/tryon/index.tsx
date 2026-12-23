@@ -2,20 +2,20 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert, Platform, ScrollView, View } from 'react-native';
-import Animated, { FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { pickFromGallery, takePhoto } from '../../../core/picker';
 import { ai, newIdempotencyKey, outfits, profile, waitForJob, wardrobe } from '../../../core/services';
 import type { TryOnRequest } from '../../../core/types';
-import { AuthImage, Btn, Display, Err, Hairline, Icon, Overline, Pressy, Screen, Txt, capWidth, haptic, useMeasuredWidth } from '../../../ui/kit';
+import { AuthImage, Btn, Display, Err, Hairline, Icon, Overline, Pressy, Screen, Txt, capWidth, haptic, useMeasuredWidth, ease, rise } from '../../../ui/kit';
 import { radius, space, tileFor, useLayout, useTheme } from '../../../ui/theme';
 
 function Working({ since }: { since: number }) {
   const t = useTheme();
   const [s, setS] = useState(0);
   const p = useSharedValue(1);
-  useEffect(() => { p.value = withRepeat(withSequence(withTiming(1.15, { duration: 700 }), withTiming(1, { duration: 700 })), -1); }, [p]);
+  useEffect(() => { p.value = withRepeat(withSequence(withTiming(0.45, { duration: 1100, easing: Easing.inOut(Easing.sin) }), withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.sin) })), -1); }, [p]);
   useEffect(() => { const i = setInterval(() => setS(Math.round((Date.now() - since) / 1000)), 1000); return () => clearInterval(i); }, [since]);
-  const a = useAnimatedStyle(() => ({ transform: [{ scale: p.value }] }));
+  const a = useAnimatedStyle(() => ({ opacity: p.value }));
   return (
     <Animated.View entering={FadeIn}>
       <View style={{ alignItems: 'center', gap: 10, paddingVertical: 40, borderRadius: radius.l, backgroundColor: t.cardAlt }}>
@@ -76,7 +76,7 @@ export default function TryOn() {
   const sel = (on: boolean) => ({ borderWidth: on ? 2 : 0, borderColor: t.text });
 
   const consent = consents.data && !consented ? (
-    <Animated.View entering={FadeInDown.springify().damping(18)} style={{ gap: space.m, paddingBottom: space.s }}>
+    <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.m, paddingBottom: space.s }}>
       <Overline>Private by design</Overline>
       <Display size={30}>Your photos stay on this Mac.</Display>
       <Txt v="subhead" color={t.text2}>Try-on runs on your own local server. Body photos are encrypted and never sent to an outside AI service. Turn this off any time in Me › Privacy.</Txt>
@@ -125,7 +125,7 @@ export default function TryOn() {
   );
 
   const result_ = res && !busy ? (
-    <Animated.View entering={FadeInDown.springify().damping(18)} style={{ gap: space.m }}>
+    <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.m }}>
       <View>
         <AuthImage assetId={res.assetId} fit="contain" style={{ width: canvasW, height: canvasW * 1.5, borderRadius: radius.l }} />
         <View style={{ position: 'absolute', top: 12, left: 12, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 999, backgroundColor: res.isMock ? 'rgba(168,116,42,0.92)' : 'rgba(28,27,23,0.75)' }}>

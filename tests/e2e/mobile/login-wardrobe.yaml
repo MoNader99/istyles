@@ -1,5 +1,6 @@
 # Signs in through the real local API and checks the wardrobe. Run via scripts/e2e-mobile.sh.
-# EXPECT_EMPTY=true asserts the account sees no items (used to check account isolation).
+# EXPECT_EMPTY=true asserts the account sees no items. NOT_MINE names a piece that belongs to ANOTHER account and must
+# never appear here (account isolation).
 appId: com.istyles.dev
 ---
 - runFlow: _login.yaml
@@ -21,3 +22,8 @@ appId: com.istyles.dev
             id: "item-.*"
           timeout: 15000
       - assertNotVisible: "Your closet is empty"
+- runFlow:
+    when:
+      true: ${NOT_MINE != undefined && NOT_MINE != ''}
+    commands:
+      - assertNotVisible: ${NOT_MINE}

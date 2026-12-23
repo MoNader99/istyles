@@ -5,7 +5,7 @@ import { Image } from 'expo-image';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { Children, useEffect, useState, type ReactNode } from 'react';
 import {ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Switch, Text as RNText, TextInput as RNTextInput, View, useWindowDimensions, type LayoutChangeEvent, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle} from 'react-native';
-import Animated, { FadeIn, FadeInDown, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, FadeInDown, interpolate, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { assetUrl, authHeaders } from '../core/api';
 import { ANDROID_SYMBOL } from './android-symbols';
 import { fonts, radius, sans, space, tileFor, type, useTheme } from './theme';
@@ -14,6 +14,10 @@ import { fonts, radius, sans, space, tileFor, type, useTheme } from './theme';
 const Text = ({ style, ...p }: TextProps) => <RNText {...p} style={sans(style)} />;
 const TextInput = ({ style, ...p }: TextInputProps) => <RNTextInput {...p} style={sans(style)} />;
 
+/** Motion: Apple-like ease-out, no overshoot. Entrances rise 10 px and fade over 420 ms. */
+export const ease = Easing.bezier(0.22, 1, 0.36, 1);
+export const rise = { opacity: 0, transform: [{ translateY: 10 }] as [{ translateY: number }] };
+export const riseUp = { opacity: 0, transform: [{ translateY: -10 }] as [{ translateY: number }] };
 export const haptic = {
   tap: () => { if (Platform.OS === 'ios') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); },
   select: () => { if (Platform.OS === 'ios') void Haptics.selectionAsync(); },
@@ -80,7 +84,7 @@ export const Screen = ({ children, scroll = true, grouped, padded = true, style,
 };
 
 /** Pressable that springs down slightly when touched. Layout keys go on the touchable so it can stretch. */
-export const Pressy = ({ children, style, scaleTo = 0.97, onPress, hapticOnPress = true, ...rest }: PressableProps & { scaleTo?: number; style?: StyleProp<ViewStyle>; hapticOnPress?: boolean; children: ReactNode }) => {
+export const Pressy = ({ children, style, scaleTo = 0.98, onPress, hapticOnPress = true, ...rest }: PressableProps & { scaleTo?: number; style?: StyleProp<ViewStyle>; hapticOnPress?: boolean; children: ReactNode }) => {
   const s = useSharedValue(1);
   const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
   const flat = StyleSheet.flatten(style) ?? {};
@@ -89,8 +93,8 @@ export const Pressy = ({ children, style, scaleTo = 0.97, onPress, hapticOnPress
   const stretch = flex !== undefined || flexGrow !== undefined || width !== undefined || height !== undefined;
   return (
     <Pressable {...rest} style={outer}
-      onPressIn={(e) => { s.value = withSpring(scaleTo, { damping: 18, stiffness: 400 }); rest.onPressIn?.(e); }}
-      onPressOut={(e) => { s.value = withSpring(1, { damping: 14, stiffness: 300 }); rest.onPressOut?.(e); }}
+      onPressIn={(e) => { s.value = withTiming(scaleTo, { duration: 120, easing: Easing.out(Easing.quad) }); rest.onPressIn?.(e); }}
+      onPressOut={(e) => { s.value = withTiming(1, { duration: 220, easing: ease }); rest.onPressOut?.(e); }}
       onPress={(e) => { if (hapticOnPress) haptic.tap(); onPress?.(e); }}>
       <Animated.View style={[a, inner, stretch ? { flexGrow: 1 } : null]}>{children}</Animated.View>
     </Pressable>
@@ -124,7 +128,7 @@ export const Btn = ({ title, onPress, disabled, busy, testID, kind = 'primary', 
 export const IconBtn = ({ name, onPress, label, color, bg, size = 38, testID }: { name: SymbolName; onPress: () => void; label: string; color?: string; bg?: string; size?: number; testID?: string }) => {
   const t = useTheme();
   return (
-    <Pressy testID={testID} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} scaleTo={0.9}
+    <Pressy testID={testID} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} scaleTo={0.95}
       style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: bg ?? (t.dark ? 'rgba(255,255,255,0.08)' : 'rgba(28,27,23,0.05)') }}>
       <Icon name={name} size={size * 0.44} color={color ?? t.text} weight="medium" />
     </Pressy>
@@ -200,7 +204,7 @@ export function TextTabs<T extends string>({ items, value, onChange, inset = tru
 export const Chip = ({ label, on, onPress, swatch, icon, testID }: { label: string; on?: boolean; onPress: () => void; swatch?: string; icon?: SymbolName; testID?: string }) => {
   const t = useTheme();
   return (
-    <Pressy testID={testID} scaleTo={0.95} hapticOnPress={false} onPress={() => { haptic.select(); onPress(); }} accessibilityRole="button" accessibilityState={{ selected: !!on }} accessibilityLabel={label}
+    <Pressy testID={testID} scaleTo={0.97} hapticOnPress={false} onPress={() => { haptic.select(); onPress(); }} accessibilityRole="button" accessibilityState={{ selected: !!on }} accessibilityLabel={label}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 14, borderRadius: 999, backgroundColor: on ? t.tint : 'transparent', borderWidth: 1, borderColor: on ? t.tint : t.separator }}>
       {swatch && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: swatch }} />}
       {icon && <Icon name={icon} size={13} color={on ? t.onTint : t.text2} />}
@@ -222,7 +226,7 @@ export function Segmented<T extends string>({ options, value, onChange, testID }
   const idx = Math.max(0, options.findIndex((o) => o.value === value));
   const x = useSharedValue(0);
   const seg = w > 0 ? (w - 4) / options.length : 0;
-  useEffect(() => { x.value = withSpring(idx * seg, { damping: 20, stiffness: 260 }); }, [idx, seg, x]);
+  useEffect(() => { x.value = withTiming(idx * seg, { duration: 260, easing: ease }); }, [idx, seg, x]);
   const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   return (
     <View testID={testID} onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ height: 34, borderRadius: 999, backgroundColor: t.fill, flexDirection: 'row', padding: 2 }}>
@@ -280,7 +284,7 @@ export const Err = ({ error }: { error?: unknown }) => {
 export const EmptyState = ({ icon, title, message, action }: { icon: SymbolName; title: string; message: string; action?: ReactNode }) => {
   const t = useTheme();
   return (
-    <Animated.View entering={FadeInDown.springify().damping(18)} style={{ alignItems: 'center', paddingVertical: 56, paddingHorizontal: 24, gap: 12 }}>
+    <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ alignItems: 'center', paddingVertical: 56, paddingHorizontal: 24, gap: 12 }}>
       <Icon name={icon} size={34} color={t.text3} weight="light" />
       <Display size={28} style={{ textAlign: 'center' }}>{title}</Display>
       <Txt v="subhead" color={t.text2} style={{ textAlign: 'center', maxWidth: 300 }}>{message}</Txt>
@@ -317,8 +321,8 @@ export const ItemTile = ({ item, width, onPress, selected, index = 0, testID, sh
   const t = useTheme();
   const processing = item.status === 'PROCESSING';
   return (
-    <Animated.View entering={FadeInDown.delay(Math.min(index, 12) * 40).springify().damping(20)} style={{ width }}>
-      <Pressy testID={testID} onPress={onPress} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ selected: !!selected }} style={{ gap: 10 }} scaleTo={0.98}>
+    <Animated.View entering={FadeInDown.delay(Math.min(index, 12) * 30).duration(420).easing(ease).withInitialValues(rise)} style={{ width }}>
+      <Pressy testID={testID} onPress={onPress} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ selected: !!selected }} style={{ gap: 10 }} scaleTo={0.985}>
         <View>
           <AuthImage assetId={item.processedAssetId ?? item.originalAssetId} bg={tileFor(t, item.id)} inset={width * 0.07}
             style={{ width, height: width * 1.25, borderRadius: radius.l }} />

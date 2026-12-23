@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View, useWindowD
 import Animated, { Easing, FadeInDown, FadeInUp } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSession } from '../core/session';
-import { Btn, Display, Err, Field, Overline, Txt, haptic } from '../ui/kit';
+import { Btn, Display, Err, Field, Overline, Txt, haptic, ease, rise, riseUp } from '../ui/kit';
 import { palette, space, useTheme } from '../ui/theme';
 
 /** Brand mark: palette "arches" that rise in on launch. */
@@ -48,7 +48,7 @@ export default function Login() {
                   <Display size={width < 380 ? 34 : 40}>Dress better with what you own.</Display>
                 </Animated.View>
               </View>
-              <Animated.View entering={FadeInUp.delay(380).springify().damping(20)} style={{ gap: space.xl }}>
+              <Animated.View entering={FadeInUp.delay(380).duration(420).easing(ease).withInitialValues(riseUp)} style={{ gap: space.xl }}>
                 <Field label="Email" placeholder="you@example.com" testID="email" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" returnKeyType="next" />
                 <Field label="Password" placeholder={mode === 'register' ? '10 characters or more' : 'Your password'} testID="password" value={password} onChangeText={setPassword} secureTextEntry
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'} textContentType={mode === 'login' ? 'password' : 'newPassword'} returnKeyType="go" onSubmitEditing={() => { if (email && password.length >= 10) void submit(); }} />

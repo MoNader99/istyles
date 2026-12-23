@@ -6,7 +6,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { pickFromGallery, takePhoto } from '../core/picker';
 import { wardrobe, type Picked } from '../core/services';
-import { Btn, Chip, ChipRow, Display, Err, Field, Icon, IconBtn, Overline, Pressy, Txt, haptic, type SymbolName } from '../ui/kit';
+import { Btn, Chip, ChipRow, Display, Err, Field, Icon, IconBtn, Overline, Pressy, Txt, haptic, type SymbolName, ease, rise } from '../ui/kit';
 import { radius, space, useTheme } from '../ui/theme';
 
 function Option({ icon, title, subtitle, onPress, testID }: { icon: SymbolName; title: string; subtitle: string; onPress: () => void; testID?: string }) {
@@ -63,7 +63,7 @@ export default function AddPiece() {
           <Txt v="footnote" color={t.text2} style={{ marginTop: space.l }}>Your original photo is kept. A clean catalogue copy is made in the background.</Txt>
         </Animated.View>
       ) : (
-        <Animated.View key="form" entering={FadeInDown.springify().damping(18)} style={{ gap: space.l }}>
+        <Animated.View key="form" entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.l }}>
           <View style={{ borderRadius: radius.l, overflow: 'hidden', backgroundColor: t.cardAlt, height: 320 }}>
             <Image source={{ uri: picked.uri }} style={{ width: '100%', height: '100%' }} contentFit="contain" transition={200} />
           </View>

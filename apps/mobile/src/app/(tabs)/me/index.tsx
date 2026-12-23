@@ -5,7 +5,7 @@ import { Alert, TextInput, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { profile } from '../../../core/services';
 import { useSession } from '../../../core/session';
-import { Display, ListRow, Screen, Section, Toggle, Txt, haptic } from '../../../ui/kit';
+import { Display, ListRow, Screen, Section, Toggle, Txt, haptic, ease, rise } from '../../../ui/kit';
 import { fonts, palette, space, type, useTheme } from '../../../ui/theme';
 
 const MODE_LABEL: Record<string, string> = { MANUAL_MEASUREMENTS: 'Measurements', MEASUREMENT_PHOTOS: 'Guided photos', TRYON_PHOTOS_ONLY: 'Try-on photos', SKIPPED: 'Not set' };
@@ -38,7 +38,7 @@ export default function Me() {
 
   return (
     <Screen maxWidth={680} style={{ gap: 36 }}>
-      <Animated.View entering={FadeInDown.springify().damping(18)} style={{ flexDirection: 'row', alignItems: 'center', gap: space.l }}>
+      <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ flexDirection: 'row', alignItems: 'center', gap: space.l }}>
         <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.dark ? '#3A3B2C' : palette.avocado, alignItems: 'center', justifyContent: 'center' }}>
           <Display size={26} color={t.dark ? palette.avocado : '#FFFFFF'}>{initials || '·'}</Display>
         </View>

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { wardrobe } from '../core/services';
-import { AuthImage, Banner, Btn, Chip, ChipRow, Display, Err, Field, Hairline, IconBtn, Overline, Screen, Skeleton, TextTabs, Txt, capWidth, haptic, useMeasuredWidth } from '../ui/kit';
+import { AuthImage, Banner, Btn, Chip, ChipRow, Display, Err, Field, Hairline, IconBtn, Overline, Screen, Skeleton, TextTabs, Txt, capWidth, haptic, useMeasuredWidth, ease, rise } from '../ui/kit';
 import { radius, space, tileFor, useTheme } from '../ui/theme';
 
 const SWATCH: Record<string, string> = {
@@ -68,7 +68,7 @@ export function ItemDetailView({ id, embedded, paneWidth, onDeleted }: { id: str
           {d.status === 'PROCESSING' && <Banner icon="hourglass">Preparing the catalogue image. This takes a few seconds.</Banner>}
           {d.aiLabels?.isMock && <Banner icon="testtube.2" tone="warn">Test build: the details below were guessed by simple rules, not real AI. Please check them.</Banner>}
 
-          <Animated.View entering={FadeInDown.delay(60).springify().damping(18)} style={{ gap: 8 }}>
+          <Animated.View entering={FadeInDown.delay(60).duration(420).easing(ease).withInitialValues(rise)} style={{ gap: 8 }}>
             <Overline>{[d.category?.name, d.brand].filter(Boolean).join(' · ') || 'Uncategorised'}</Overline>
             <Display size={36}>{d.name}</Display>
             {d.colors.length > 0 && <View style={{ flexDirection: 'row', gap: 16, marginTop: 4, flexWrap: 'wrap' }}>
@@ -89,7 +89,7 @@ export function ItemDetailView({ id, embedded, paneWidth, onDeleted }: { id: str
             <ChipRow inset={false}>{cats.data?.map((c) => <Chip key={c.slug} label={c.name} on={cat === c.slug} onPress={() => setCat(c.slug)} />)}</ChipRow>
           </View>
           <Err error={error} />
-          {dirty && <Animated.View entering={FadeInDown.springify().damping(18)}>
+          {dirty && <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)}>
             <Btn title="Save changes" busy={busy} onPress={() => run(() => wardrobe.update(id, { name, categorySlug: cat, colors: colors.split(',').map((c) => c.trim()).filter(Boolean) }))} />
           </Animated.View>}
           <Hairline />

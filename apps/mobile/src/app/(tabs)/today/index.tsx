@@ -8,7 +8,7 @@ import Animated, { FadeIn, FadeInDown, FadeInRight } from 'react-native-reanimat
 import { ai, outfits, profile, waitForJob, wardrobe } from '../../../core/services';
 import type { Suggestion } from '../../../core/types';
 import { Collage } from '../../../ui/collage';
-import { Btn, Display, Err, H, Hairline, Icon, IconBtn, ItemTile, Overline, Pressy, Screen, TextTabs, Txt, capWidth, haptic, useMeasuredWidth } from '../../../ui/kit';
+import { Btn, Display, Err, H, Hairline, Icon, IconBtn, ItemTile, Overline, Pressy, Screen, TextTabs, Txt, capWidth, haptic, useMeasuredWidth, ease, rise } from '../../../ui/kit';
 import { palette, space, useLayout, useTheme } from '../../../ui/theme';
 
 const OCCASIONS = ['Everyday', 'Work', 'Dinner', 'Date night', 'Weekend', 'Wedding', 'Travel'];
@@ -70,7 +70,7 @@ export default function Today() {
   );
 
   const hero = lookOfDay ? (
-    <Animated.View entering={FadeInDown.delay(80).springify().damping(20)}>
+    <Animated.View entering={FadeInDown.delay(80).duration(420).easing(ease).withInitialValues(rise)}>
       <Pressy onPress={() => router.push({ pathname: '/outfit', params: { id: lookOfDay.id } })} accessibilityRole="button" accessibilityLabel={`Look of the day: ${lookOfDay.name}`} scaleTo={0.985}>
         <Collage pieces={lookOfDay.items.map((x) => byId.get(x.wardrobeItemId) ?? x.item)} width={colW} seed={lookOfDay.id} ratio={two ? 1.1 : 1.18} bg={palette.honey} />
         <View style={{ position: 'absolute', top: colW * (two ? 1.1 : 1.18) - 60, right: 16, width: 44, height: 44, borderRadius: 22, backgroundColor: '#1C1B17', alignItems: 'center', justifyContent: 'center' }}><Icon name="arrow.up.right" size={16} color="#FFFFFF" weight="medium" /></View>
@@ -82,7 +82,7 @@ export default function Today() {
       </Pressy>
     </Animated.View>
   ) : (
-    <Animated.View entering={FadeInDown.delay(80).springify().damping(20)} style={{ backgroundColor: palette.honey, borderRadius: 20, padding: 28, gap: 10, minHeight: colW * 0.8, justifyContent: 'flex-end' }}>
+    <Animated.View entering={FadeInDown.delay(80).duration(420).easing(ease).withInitialValues(rise)} style={{ backgroundColor: palette.honey, borderRadius: 20, padding: 28, gap: 10, minHeight: colW * 0.8, justifyContent: 'flex-end' }}>
       <Overline color="#5E5848">Start here</Overline>
       <Display size={32} color="#1C1B17">Build your first look</Display>
       <Txt v="subhead" color="#5E5848">Add a few pieces, then let your stylist put them together.</Txt>
@@ -91,7 +91,7 @@ export default function Today() {
   );
 
   const stylist = (
-    <Animated.View entering={FadeInDown.delay(140).springify().damping(20)} style={{ gap: space.l }}>
+    <Animated.View entering={FadeInDown.delay(140).duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.l }}>
       <View style={{ gap: 4 }}>
         <Overline>Your stylist · {season()}</Overline>
         <Display size={28}>Dress me for…</Display>
@@ -104,7 +104,7 @@ export default function Today() {
         : <View style={{ gap: space.m }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.xl }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.l }}>
             {res.map((s, i) => (
-              <Animated.View key={i} entering={FadeInRight.delay(i * 80).springify().damping(20)} style={{ width: 230, gap: 10 }}>
+              <Animated.View key={i} entering={FadeInRight.delay(i * 80).duration(420).easing(ease)} style={{ width: 230, gap: 10 }}>
                 <Collage pieces={s.itemIds.map((id) => byId.get(id) ?? { id })} width={230} seed={s.itemIds.join()} />
                 <Txt v="footnote" color={t.text2} numberOfLines={2}>{s.reason}</Txt>
                 <Btn size="m" kind="secondary" icon={saved.includes(i) ? 'checkmark' : 'plus'} title={saved.includes(i) ? 'Saved' : 'Save look'} disabled={saved.includes(i)} onPress={() => save(s, i)} />
@@ -118,7 +118,7 @@ export default function Today() {
 
   const tileW = two ? Math.floor((colW - space.m * 2) / 3) : 150;
   const newIn = all.length > 0 && (
-    <Animated.View entering={FadeInDown.delay(260).springify().damping(20)} style={{ gap: space.l }}>
+    <Animated.View entering={FadeInDown.delay(260).duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.l }}>
       <H action="View closet" onAction={() => router.navigate('/closet')}>New in</H>
       {two
         ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.m, rowGap: space.xl }}>{all.slice(0, 6).map((i, n) => <ItemTile key={i.id} item={i} width={tileW} index={n} onPress={() => router.push(`/closet/${i.id}`)} />)}</View>

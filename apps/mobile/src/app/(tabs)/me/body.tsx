@@ -4,7 +4,7 @@ import { Alert, Pressable, TextInput, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { pickFromGallery, takePhoto } from '../../../core/picker';
 import { profile } from '../../../core/services';
-import { AuthImage, Banner, Btn, Err, Icon, ListRow, Overline, Screen, Section, Txt, haptic } from '../../../ui/kit';
+import { AuthImage, Banner, Btn, Err, Icon, ListRow, Overline, Screen, Section, Txt, haptic, ease, rise } from '../../../ui/kit';
 import { fonts, radius, space, type, useTheme } from '../../../ui/theme';
 
 const MODES = [
@@ -47,7 +47,7 @@ export default function Body() {
         ))}
       </Section>
 
-      {mode === 'MANUAL_MEASUREMENTS' && <Animated.View entering={FadeInDown.springify().damping(18)} style={{ gap: space.m }}>
+      {mode === 'MANUAL_MEASUREMENTS' && <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.m }}>
         <Section title="Measurements">
           {FIELDS.map(([k, l, unit]) => (
             <ListRow key={k} title={l} right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -60,7 +60,7 @@ export default function Body() {
         <Btn title="Save measurements" busy={busy} onPress={() => run(() => profile.setMeasurements(Object.fromEntries(Object.entries(vals).filter(([, v]) => v.trim()).map(([k, v]) => [k, Number(v)]))))} />
       </Animated.View>}
 
-      {(mode === 'MEASUREMENT_PHOTOS' || mode === 'TRYON_PHOTOS_ONLY') && <Animated.View entering={FadeInDown.springify().damping(18)} style={{ gap: space.m }}>
+      {(mode === 'MEASUREMENT_PHOTOS' || mode === 'TRYON_PHOTOS_ONLY') && <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.m }}>
         <Banner icon="figure.stand" tone="privacy">Full body, plain wall, fitted clothes, arms slightly away from your body. Photos never leave this Mac without your separate consent.</Banner>
         <View style={{ flexDirection: 'row', gap: space.m }}>
           <Btn style={{ flex: 1 }} icon="camera" title="Camera" onPress={() => upload(true)} busy={busy} />

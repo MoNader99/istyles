@@ -5,7 +5,7 @@ import { View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { outfits } from '../../../core/services';
 import { Collage } from '../../../ui/collage';
-import { Btn, Display, EmptyState, Err, Icon, IconBtn, Overline, Pressy, Screen, Skeleton, Txt, capWidth, columnsFor, useMeasuredWidth } from '../../../ui/kit';
+import { Btn, Display, ease, rise, EmptyState, Err, Icon, IconBtn, Overline, Pressy, Screen, Skeleton, Txt, capWidth, columnsFor, useMeasuredWidth } from '../../../ui/kit';
 import { space, useTheme } from '../../../ui/theme';
 
 export default function Outfits() {
@@ -27,7 +27,7 @@ export default function Outfits() {
           action={<Btn title="Create an outfit" icon="plus" onPress={() => router.push('/outfit')} />} />}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap, rowGap: 30 }}>
           {list.data?.map((o, n) => (
-            <Animated.View key={o.id} entering={FadeInDown.delay(Math.min(n, 10) * 40).springify().damping(18)} style={{ width: w }}>
+            <Animated.View key={o.id} entering={FadeInDown.delay(Math.min(n, 10) * 30).duration(420).easing(ease).withInitialValues(rise)} style={{ width: w }}>
               <Pressy testID={`outfit-${o.id}`} accessibilityRole="button" accessibilityLabel={o.name} onPress={() => router.push({ pathname: '/outfit', params: { id: o.id } })} style={{ gap: 12 }}>
                 <View>
                   <Collage pieces={o.items.map((x) => x.item)} width={w} seed={o.id} />

@@ -6,7 +6,7 @@ import { ScrollView, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { wardrobe } from '../core/services';
 import type { ImportPreview } from '../core/types';
-import { Overline, Display, Banner, Btn, Chip, ChipRow, Err, Field, IconBtn, Pressy, Txt, haptic } from '../ui/kit';
+import { Overline, Display, Banner, Btn, Chip, ChipRow, Err, Field, IconBtn, Pressy, Txt, haptic, ease, rise } from '../ui/kit';
 import { radius, space, useTheme } from '../ui/theme';
 
 export default function ImportLink() {
@@ -50,11 +50,11 @@ export default function ImportLink() {
       <Field label="Product link" placeholder="https://shop.example/product" testID="import-url" value={url} onChangeText={setUrl} keyboardType="url" autoCorrect={false} returnKeyType="go" onSubmitEditing={fetchPreview} />
       <Btn title="Fetch product" icon="arrow.down.circle" testID="import-fetch" onPress={fetchPreview} busy={busy && !preview} disabled={url.length < 8} />
       <Err error={error} />
-      {preview && !preview.supported && <Animated.View entering={FadeInDown.springify().damping(18)} style={{ gap: space.m }}>
+      {preview && !preview.supported && <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.m }}>
         <Banner icon="exclamationmark.triangle.fill" tone="warn">We couldn't read this page: {preview.reason}. Save a screenshot or the product photo and add it from your library instead.</Banner>
         <Btn kind="secondary" icon="photo.on.rectangle" title="Add from image instead" onPress={() => { router.back(); setTimeout(() => router.push('/add'), 350); }} />
       </Animated.View>}
-      {preview?.supported && <Animated.View entering={FadeInDown.springify().damping(18)} style={{ gap: space.l }}>
+      {preview?.supported && <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.l }}>
         <View style={{ gap: 2 }}>
           <Overline>{preview.brand ?? 'Product found'}</Overline>
           <Txt v="footnote" color={t.text2}>{[preview.category, preview.priceMinor ? `${(preview.priceMinor / 100).toFixed(2)} ${preview.currency ?? ''}` : null].filter(Boolean).join(' · ') || 'Check the details below'}</Txt>
