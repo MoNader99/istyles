@@ -20,7 +20,10 @@ PC_IP = os.environ.get("RENDER_PC_IP", "192.168.1.5")
 UPSTREAM = os.environ.get("RENDER_UPSTREAM", "http://127.0.0.1:8100")
 TOKEN_FILE = os.path.join(REPO, ".local", "render-worker.token")
 LOG = os.path.join(REPO, ".local", "pc-worker.log")
-FILES = {"worker.py", "worker.ps1"}
+FILES = {"worker.py", "worker.ps1", "setup2.ps1"}
+# the reviewed, pinned BiRefNet copy (MIT) for the PC: code + safetensors weights only
+BIREFNET = os.path.join(REPO, "services", "ai", "weights", "birefnet")
+BIREFNET_FILES = {"birefnet.py", "BiRefNet_config.py", "config.json", "model.safetensors", "REVISION"}
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -69,6 +72,8 @@ class H(http.server.BaseHTTPRequestHandler):
         name = self.path[len("/pc/"):] if self.path.startswith("/pc/") else ""
         if name in FILES:
             return self._send(200, open(os.path.join(HERE, name), "rb").read())
+        if name.startswith("birefnet/") and name[9:] in BIREFNET_FILES:
+            return self._send(200, open(os.path.join(BIREFNET, name[9:]), "rb").read())
         if name == "worker.env" and self.client_address[0] == PC_IP and os.path.exists(TOKEN_FILE):
             tok = open(TOKEN_FILE).read().strip()
             return self._send(200, f"RENDER_WORKER_TOKEN={tok}\n".encode())

@@ -37,6 +37,10 @@ ADVICE = {
 
 
 def _mask(img: Image.Image) -> np.ndarray:
+    from . import gpu
+    g = gpu.segment(img)                 # PC GPU when available
+    if g is not None:
+        return g
     m = models.get("birefnet", cutout.build)
     return np.asarray(cutout.mask(m, img))
 
@@ -187,7 +191,11 @@ def frame(person: Image.Image, framing: str = "studio") -> tuple[Image.Image, di
     if len(ys) < 1000:
         raise ValueError(ADVICE["no_person"])
     x0, x1, y0, y1 = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
-    feet_cut = y1 >= mask.shape[0] - max(3, mask.shape[0] // 100)
+    touches_bottom = y1 >= mask.shape[0] - max(3, mask.shape[0] // 100)
+    # a silhouette that touches the bottom edge can still include the shoes: a whole body is about 10 face-box
+    # heights tall (head to sole), cut at the shins about 7.3, so only call the feet cut when it is short
+    body_in_faces = (y1 - y0) / face[3] if face is not None else None
+    feet_cut = touches_bottom and (body_in_faces is None or body_in_faces < 7.7)   # measured: shoes in 8.1, shins 7.3
     if feet_cut:
         issues.append("feet_cut")
     if y0 <= max(2, mask.shape[0] // 200):

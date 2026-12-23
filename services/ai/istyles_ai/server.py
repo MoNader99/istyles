@@ -1,6 +1,7 @@
 """Local AI service. Binds to loopback only. Never logs image content."""
 from __future__ import annotations
 import asyncio
+import base64
 import io
 import os
 import time
@@ -31,9 +32,16 @@ def health():
 
 @app.post("/garment/analyze")
 async def analyze(image: UploadFile = File(...)):
-    data = await read(image)
+    """Name, category, colours, pattern and details. PC GPU (BiRefNet + Qwen3-VL-2B) when online."""
+    from . import garment_ai
+    try:
+        img = garment.load(await read(image))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "invalid image")
     async with _sem:
-        return await asyncio.to_thread(garment.analyze, data)
+        return await asyncio.to_thread(garment_ai.analyze, img)
 
 
 @app.post("/garment/check-photo")
@@ -46,16 +54,44 @@ async def garment_check_photo(image: UploadFile = File(...)):
         raise
     except Exception:
         raise HTTPException(400, "invalid image")
+    from . import garment_ai
+
+    def work():
+        return garment_check.check(img, mask_fn=lambda im: garment_ai.item_mask(im)[0])
     async with _sem:
-        return await asyncio.to_thread(garment_check.check, img)
+        return await asyncio.to_thread(work)
 
 
 @app.post("/garment/catalog")
-async def catalog(image: UploadFile = File(...)):
+async def catalog(image: UploadFile = File(...), what: str = Form("")):
+    """Clean product photo of the item. PC GPU: item isolated (BiRefNet), named (Qwen3-VL) if `what` is not given,
+    redrawn as a studio product shot (FLUX.2 klein 4B). PC offline: the local cutout on a plain background."""
     data = await read(image)
+
+    def work():
+        from . import garment_ai, gpu, outfit_prompt
+        from .render import BROKER, Job
+        import secrets as _s
+        if gpu.available("segment") and gpu.available("generate"):
+            img = garment.load(data)
+            img.thumbnail((2048, 2048))
+            mask, _ = garment_ai.item_mask(img)
+            item = garment_ai.isolate(img, mask)
+            name = what
+            if not name:
+                d = garment_ai.parse(gpu.describe(item, garment_ai.PROMPT)) or {}
+                name = d.get("type") and f"{' '.join(d.get('colors', [])[:1])} {d['type']}".strip() or "garment"
+            job = Job(_s.token_hex(8), "product", outfit_prompt.product(outfit_prompt.clean_name(name)),
+                      [gpu._jpeg(item, 1024)], 896, 1120, 4, [1])
+            try:
+                res = BROKER.run_sync(job, 120)
+                return base64.b64decode(res["images"][0]["png_b64"]), "flux2-klein-4b (PC GPU)"
+            except Exception:
+                pass
+        return garment.catalog(data, garment.default_mask_fn()), "local cutout"
     async with _sem:
-        png = await asyncio.to_thread(garment.catalog, data, garment.default_mask_fn())
-    return Response(png, media_type="image/png")
+        png, src = await asyncio.to_thread(work)
+    return Response(png, media_type="image/png", headers={"X-Source": src})
 
 
 @app.post("/tryon")

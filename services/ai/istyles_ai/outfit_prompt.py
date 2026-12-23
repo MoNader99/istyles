@@ -60,7 +60,7 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True)
     lines = []
     for n, it in enumerate(tops):
         if n == 0:
-            where = "Innermost layer, worn directly on his skin with nothing underneath it (no t-shirt below)"
+            where = "Innermost layer, worn directly on the skin with nothing underneath it (no t-shirt below)"
         else:
             under = tops[n - 1].name
             where = (f"Worn on top of the {under}" +
@@ -71,33 +71,34 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True)
         if it.slot == "full":
             lines.append(f"- Full outfit piece: {_desc(it, idx[id(it)])}.")
         elif it.slot == "bottom":
-            lines.append(f"- Trousers: replace his trousers with {_desc(it, idx[id(it)])}, in exactly that colour and "
-                         "wash, full length down to the shoes.")
+            lines.append(f"- Bottoms: replace the trousers, jeans, shorts or skirt from image 1 with {_desc(it, idx[id(it)])}, "
+                         "in exactly that colour and wash, at the same length as in its reference image.")
         elif it.slot == "accessory":
             lines.append(f"- Accessory: {_desc(it, idx[id(it)])}.")
     shoes = [it for it in items if it.slot == "shoes"]
     if feet_visible:
-        lines.append(f"- On his feet: {_desc(shoes[0], idx[id(shoes[0])])}." if shoes
-                     else "- On his feet: keep exactly the same shoes as in image 1.")
+        lines.append(f"- Shoes: take off the shoes from image 1 completely and put on {_desc(shoes[0], idx[id(shoes[0])])}"
+                     "; the shoes from image 1 must not remain." if shoes
+                     else "- Shoes: keep exactly the same shoes as in image 1.")
     else:
         shoes = []      # feet are outside the photo: never invent legs or shoes
-        lines.append("- His legs continue past the bottom edge of the image exactly as in image 1; do not show his feet.")
+        lines.append("- The legs continue past the bottom edge of the image exactly as in image 1; do not show the feet.")
     colours = [f"the {it.name} is {it.color}" for it in items if it.color]
     listed = ", ".join(it.name for it in items)
     return (
-        "Edit image 1. Change only the clothes of the man in image 1. Everything else must stay exactly as in image 1: "
-        "the same man with the identical face, eyes, nose, mouth, beard, hair, skin tone and expression, the same "
+        "Edit image 1. Change only the clothes of the person in image 1. Everything else must stay exactly as in image 1: "
+        "the same person with the identical face, eyes, nose, mouth, facial hair, hair, skin tone and expression, the same "
         "body shape, build, height and proportions, the same pose, arms, hands and framing, the same background "
         "and lighting.\n"
-        "Remove all of the clothes he wears in image 1"
-        + ("" if shoes or not feet_visible else " except his shoes") + " and dress him in this outfit, layered from the inside out:\n" + "\n".join(lines) + "\n"
+        "Remove all of the clothes the person wears in image 1"
+        + ("" if shoes or not feet_visible else " except the shoes") + " and dress them in this outfit, layered from the inside out:\n" + "\n".join(lines) + "\n"
         "Copy every garment exactly from its reference image: the same colour, fabric, knit or weave texture, pattern, "
         "collar, buttons, zips, pockets, cuffs and length. Every garment stays a separate piece with its own clear "
         "edges, and the layers sit naturally one over the other. Do not merge garments, and add no clothing that is "
-        f"not listed: no extra t-shirt, vest, scarf, hat or belt. He wears only: {listed}. "
+        f"not listed: no extra t-shirt, vest, scarf, hat or belt. They wear only: {listed}. "
         + (f"Keep each colour separate: {'; '.join(colours)}. " if colours else "")
-        + "Natural fit and folds for his build. "
-        + ("He stands on the studio floor with a soft natural contact shadow under his shoes. " if feet_visible else "")
+        + "Natural fit and folds for their build. "
+        + ("They stand on the studio floor with a soft natural contact shadow under the shoes. " if feet_visible else "")
         + "Photorealistic, sharp, natural skin texture, no text."
     )
 

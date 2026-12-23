@@ -33,10 +33,11 @@ class Job:
     kind: str
     prompt: str
     images: list[bytes]
-    width: int
-    height: int
-    steps: int
-    seeds: list[int]
+    width: int = 0
+    height: int = 0
+    steps: int = 0
+    seeds: list[int] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)
     created: float = field(default_factory=time.time)
     done: asyncio.Event = field(default_factory=asyncio.Event)
     result: dict | None = None
@@ -49,6 +50,17 @@ class Broker:
         self.jobs: dict[str, Job] = {}
         self.worker_seen = 0.0
         self.worker_info: dict = {}
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    def online(self) -> bool:
+        return bool(self.worker_seen) and time.time() - self.worker_seen < 45
+
+    def run_sync(self, job: Job, timeout: float | None = None) -> dict:
+        """For worker threads (asyncio.to_thread): run a job on the service's event loop and wait."""
+        if self.loop is None:
+            raise HTTPException(503, "render worker is offline")
+        fut = asyncio.run_coroutine_threadsafe(self.run(job), self.loop)
+        return fut.result((timeout or JOB_TIMEOUT_S) + 5)
 
     def submit(self, job: Job) -> Job:
         self.jobs[job.id] = job
@@ -56,6 +68,7 @@ class Broker:
         return job
 
     async def run(self, job: Job) -> dict:
+        self.loop = asyncio.get_running_loop()
         self.submit(job)
         try:
             await asyncio.wait_for(job.done.wait(), JOB_TIMEOUT_S)
@@ -68,6 +81,7 @@ class Broker:
         return job.result
 
     async def next(self, wait: float) -> Job | None:
+        self.loop = asyncio.get_running_loop()
         deadline = time.time() + wait
         while True:
             self.worker_seen = time.time()
@@ -232,11 +246,30 @@ async def worker_next(wait: float = 25, authorization: str | None = Header(None)
                 BROKER.worker_info = info
         except ValueError:
             pass
+    code = BROKER.worker_info.get("code")
+    if code and code != worker_code_hash():
+        return {"restart": True}            # the worker reloads its code from the Mac and comes back
     job = await BROKER.next(max(1.0, min(wait, 30)))
     if job is None:
         return Response(status_code=204)
     return {"id": job.id, "kind": job.kind, "prompt": job.prompt, "width": job.width, "height": job.height,
-            "steps": job.steps, "seeds": job.seeds, "images": [base64.b64encode(b).decode() for b in job.images]}
+            "steps": job.steps, "seeds": job.seeds, "extra": job.extra,
+            "images": [base64.b64encode(b).decode() for b in job.images]}
+
+
+_CODE: dict = {}
+
+
+def worker_code_hash() -> str:
+    import hashlib
+    path = os.path.join(os.path.dirname(__file__), "..", "pc_worker", "worker.py")
+    try:
+        m = os.path.getmtime(path)
+    except OSError:
+        return ""
+    if _CODE.get("mtime") != m:
+        _CODE.update(mtime=m, sha=hashlib.sha256(open(path, "rb").read()).hexdigest()[:16])
+    return _CODE["sha"]
 
 
 @router.post("/worker/result/{job_id}")

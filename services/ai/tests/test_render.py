@@ -1,5 +1,6 @@
 """Render broker, prompt builder and identity restore. No GPU: a fake worker answers jobs in-process."""
 import asyncio
+import re
 import base64
 import io
 import json
@@ -38,8 +39,9 @@ def test_prompt_layers_in_order_and_bans_extras():
     p = outfit_prompt.build(items)
     assert p.index("burgundy half-zip from image 3") < p.index("cream overshirt from image 2")
     assert "nothing underneath" in p and "the burgundy half-zip stays clearly visible" in p
-    assert "replace his trousers with the blue jeans from image 4" in p
-    assert "except his shoes" in p and "keep exactly the same shoes" in p
+    assert "skirt from image 1 with the blue jeans from image 4" in p
+    assert "except the shoes" in p and "keep exactly the same shoes" in p
+    assert not re.search(r"\b(he|him|his|man)\b", p, re.I)        # neutral: the person may be anyone
     assert "no extra t-shirt" in p
 
 
@@ -227,3 +229,11 @@ def test_restore_follows_a_large_head_move(dx):
     assert info["restored"], info
     assert abs(info["shift_px"] - abs(dx)) < 4
     assert np.asarray(out).astype(int)[140, 395 + dx].sum() < 200    # real eye lands where the head now is
+
+
+def test_prompt_replaces_shoes_explicitly():
+    items = [outfit_prompt.Item.parse(d) for d in [
+        {"name": "t-shirt", "slot": "base", "color": "white"}, {"name": "sneakers", "slot": "shoes", "color": "black"}]]
+    p = outfit_prompt.build(items)
+    assert "take off the shoes from image 1 completely and put on the black sneakers from image 3" in p
+    assert "except the shoes" not in p

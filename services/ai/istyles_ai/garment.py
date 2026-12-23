@@ -62,7 +62,11 @@ def pattern_guess(img: Image.Image, mask: np.ndarray) -> str:
 
 
 def analyze(data: bytes) -> dict:
-    img = load(data)
+    return analyze_image(load(data))
+
+
+def analyze_image(img: Image.Image) -> dict:
+    img = img.convert("RGB").copy()
     img.thumbnail((512, 512))
     mask = border_mask(img)
     ys, xs = np.nonzero(mask) if mask.any() else (np.array([0, img.height]), np.array([0, img.width]))

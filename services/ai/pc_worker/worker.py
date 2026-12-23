@@ -6,6 +6,7 @@ Env: RENDER_MAC (default http://192.168.1.9), RENDER_WORKER_TOKEN (or C:\\istyle
 """
 import base64
 import gc
+import hashlib
 import io
 import json
 import os
@@ -39,6 +40,9 @@ def token():
 
 
 TOKEN = token()
+CODE = hashlib.sha256(open(__file__, "rb").read()).hexdigest()[:16]   # the Mac asks for a restart when this changes
+BIREFNET_DIR = r"C:\istyles\birefnet"
+VLM_REPO, VLM_REV = "Qwen/Qwen3-VL-2B-Instruct", "89644892e4d85e24eaac8bacfd4f463576704203"   # Apache-2.0
 
 
 def log(msg):
@@ -68,10 +72,63 @@ def load():
     return pipe
 
 
-def info(mode):
+def info(mode, caps):
     p = torch.cuda.get_device_properties(0)
     return json.dumps({"gpu": p.name, "vram_gb": round(p.total_memory / 2**30, 1), "model": "FLUX.2-klein-4B nf4",
-                       "revision": REV[:8], "mode": mode})
+                       "revision": REV[:8], "mode": mode, "caps": caps, "code": CODE})
+
+
+class Extras:
+    """BiRefNet (MIT) for cutouts, kept on the GPU (0.5 GB); Qwen3-VL-2B (Apache-2.0) for descriptions, kept in
+    RAM and moved to the GPU only while it answers, so the image model keeps its memory."""
+
+    def __init__(self):
+        self.seg = self.vlm = self.proc = None
+
+    def load(self):
+        caps = ["generate"]
+        try:
+            from transformers import AutoModelForImageSegmentation
+            m = AutoModelForImageSegmentation.from_pretrained(BIREFNET_DIR, trust_remote_code=True, local_files_only=True)
+            self.seg = m.to("cuda").half().eval()
+            caps.append("segment")
+        except Exception:
+            log("segmentation unavailable: " + traceback.format_exc()[-400:])
+        try:
+            from huggingface_hub import snapshot_download
+            from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
+            path = snapshot_download(VLM_REPO, revision=VLM_REV, local_files_only=True)
+            self.proc = AutoProcessor.from_pretrained(path, backend="pil")
+            self.vlm = Qwen3VLForConditionalGeneration.from_pretrained(path, dtype=torch.bfloat16).eval()
+            caps.append("describe")
+        except Exception:
+            log("description model unavailable: " + traceback.format_exc()[-400:])
+        return caps
+
+    @torch.inference_mode()
+    def segment(self, img):
+        import numpy as np
+        x = torch.from_numpy(np.array(img.convert("RGB").resize((1024, 1024), Image.BILINEAR))).float()
+        x = (x.permute(2, 0, 1)[None] / 255.0 - torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)) \
+            / torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+        pred = self.seg(x.cuda().half())[-1].sigmoid()[0, 0].float().cpu().numpy()
+        m = Image.fromarray((pred * 255).clip(0, 255).astype("uint8")).resize(img.size, Image.BILINEAR)
+        buf = io.BytesIO(); m.save(buf, "PNG")
+        return {"masks": [base64.b64encode(buf.getvalue()).decode()]}
+
+    @torch.inference_mode()
+    def describe(self, img, prompt, max_new_tokens=300):
+        self.vlm.to("cuda")
+        try:
+            msgs = [{"role": "user", "content": [{"type": "image", "image": img}, {"type": "text", "text": prompt}]}]
+            inputs = self.proc.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True,
+                                                   return_dict=True, return_tensors="pt").to("cuda")
+            out = self.vlm.generate(**inputs, max_new_tokens=int(max_new_tokens), do_sample=False)
+            text = self.proc.batch_decode(out[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True)[0]
+        finally:
+            self.vlm.to("cpu")
+            torch.cuda.empty_cache()
+        return {"text": text}
 
 
 def http(method, path, body=None, timeout=40, extra=None):
@@ -105,7 +162,10 @@ def render(pipe, job):
 
 def main():
     pipe = load()
-    meta = info("cpu-offload")
+    extras = Extras()
+    caps = extras.load()
+    log(f"capabilities: {', '.join(caps)} (code {CODE})")
+    meta = info("cpu-offload", caps)
     backoff = 1
     while True:
         try:
@@ -114,11 +174,23 @@ def main():
             if code == 204 or not body:
                 continue
             job = json.loads(body)
-            log(f"job {job['id']} {job['kind']} {len(job['images'])} refs {job['width']}x{job['height']} seeds {job['seeds']}")
+            if job.get("restart"):
+                log("new worker code on the Mac: restarting")
+                sys.exit(0)
+            t0 = time.time()
             try:
-                res = render(pipe, job)
-                log(f"job {job['id']} done: " + ", ".join(f"{i['seconds']}s" for i in res["images"]) +
-                    f" (encode {res['worker']['encode_s']}s, peak {max(i['peak_vram_gb'] for i in res['images'])} GB)")
+                if job["kind"] == "segment":
+                    res = extras.segment(Image.open(io.BytesIO(base64.b64decode(job["images"][0]))))
+                    log(f"job {job['id']} segment {time.time() - t0:.1f}s")
+                elif job["kind"] == "describe":
+                    res = extras.describe(Image.open(io.BytesIO(base64.b64decode(job["images"][0]))).convert("RGB"),
+                                          job["prompt"], (job.get("extra") or {}).get("max_new_tokens", 300))
+                    log(f"job {job['id']} describe {time.time() - t0:.1f}s")
+                else:
+                    log(f"job {job['id']} {job['kind']} {len(job['images'])} refs {job['width']}x{job['height']} seeds {job['seeds']}")
+                    res = render(pipe, job)
+                    log(f"job {job['id']} done: " + ", ".join(f"{i['seconds']}s" for i in res["images"]) +
+                        f" (encode {res['worker']['encode_s']}s, peak {max(i['peak_vram_gb'] for i in res['images'])} GB)")
             except torch.cuda.OutOfMemoryError:
                 res = {"error": "GPU out of memory"}
                 log(f"job {job['id']} out of memory")
