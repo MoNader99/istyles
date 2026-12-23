@@ -1,0 +1,105 @@
+"""Prompts for FLUX.2 klein 4B multi-reference edits. Image 1 is always the person; garments follow in item order."""
+from __future__ import annotations
+import re
+from dataclasses import dataclass
+
+SLOTS = ("base", "mid", "outer", "bottom", "full", "shoes", "accessory")
+LAYER_ORDER = {"base": 0, "mid": 1, "outer": 2}
+WEAR = {
+    "open": "worn open and unbuttoned, hanging loose at the front",
+    "closed": "worn closed and fastened",
+    "half-zip": "with the zip half open",
+    "tucked": "tucked into the trousers",
+    "untucked": "worn untucked, hem hanging over the waistband",
+    "rolled": "with the sleeves rolled up to the forearm",
+    "": "",
+}
+
+
+def clean_name(s: str) -> str:
+    s = re.sub(r"\s+", " ", re.sub(r"[^\w\s\-/&',.]", "", str(s)))[:60].strip()
+    if not s:
+        raise ValueError("empty garment name")
+    return s
+
+
+def clean_text(s: str, n: int) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s\-/&',.]", "", str(s)))[:n].strip()
+
+
+@dataclass
+class Item:
+    name: str
+    slot: str
+    wear: str = ""
+    color: str = ""     # e.g. "charcoal grey": stated explicitly so colours cannot bleed between garments
+    details: str = ""   # e.g. "high stand-up collar, epaulettes, hip length"
+
+    @classmethod
+    def parse(cls, d: dict) -> "Item":
+        slot = str(d["slot"])
+        if slot not in SLOTS:
+            raise ValueError(f"unknown slot {slot!r}")
+        wear = str(d.get("wear", ""))
+        if wear not in WEAR:
+            raise ValueError(f"unknown wear {wear!r}")
+        return cls(clean_name(d["name"]), slot, wear, clean_text(d.get("color", ""), 30), clean_text(d.get("details", ""), 140))
+
+
+def _desc(it: Item, img: int) -> str:
+    name = it.name if not it.color or it.color.lower() in it.name.lower() else f"{it.color} {it.name}"
+    w = WEAR[it.wear]
+    if it.wear == "half-zip" and it.slot == "base":
+        w += ", the zip opening shows bare skin at the neck"
+    return (f"the {name} from image {img}" + (f" ({it.details})" if it.details else "") + (f", {w}" if w else ""))
+
+
+def build(items: list[Item], framing: str = "studio") -> str:
+    idx = {id(it): k + 2 for k, it in enumerate(items)}
+    tops = sorted([it for it in items if it.slot in LAYER_ORDER], key=lambda it: LAYER_ORDER[it.slot])
+    lines = []
+    for n, it in enumerate(tops):
+        if n == 0:
+            where = "Innermost layer, worn directly on his skin with nothing underneath it (no t-shirt below)"
+        else:
+            under = tops[n - 1].name
+            where = (f"Worn on top of the {under}" +
+                     (f"; it is open, so the {under} stays clearly visible down the middle of the chest"
+                      if it.wear in ("open", "half-zip") else ""))
+        lines.append(f"- {where}: {_desc(it, idx[id(it)])}.")
+    for it in items:
+        if it.slot == "full":
+            lines.append(f"- Full outfit piece: {_desc(it, idx[id(it)])}.")
+        elif it.slot == "bottom":
+            lines.append(f"- Trousers: replace his trousers with {_desc(it, idx[id(it)])}, in exactly that colour and "
+                         "wash, full length down to the shoes.")
+        elif it.slot == "accessory":
+            lines.append(f"- Accessory: {_desc(it, idx[id(it)])}.")
+    shoes = [it for it in items if it.slot == "shoes"]
+    lines.append(f"- On his feet: {_desc(shoes[0], idx[id(shoes[0])])}." if shoes
+                 else "- On his feet: keep exactly the same shoes as in image 1.")
+    colours = [f"the {it.name} is {it.color}" for it in items if it.color]
+    listed = ", ".join(it.name for it in items)
+    return (
+        "Edit image 1. Change only the clothes of the man in image 1. Everything else must stay exactly as in image 1: "
+        "the same man with the identical face, eyes, nose, mouth, beard, hair, skin tone and expression, the same "
+        "body shape, build, height and proportions, the same pose, arms, hands and framing, the same background "
+        "and lighting.\n"
+        "Remove all of the clothes he wears in image 1"
+        + ("" if shoes else " except his shoes") + " and dress him in this outfit, layered from the inside out:\n" + "\n".join(lines) + "\n"
+        "Copy every garment exactly from its reference image: the same colour, fabric, knit or weave texture, pattern, "
+        "collar, buttons, zips, pockets, cuffs and length. Every garment stays a separate piece with its own clear "
+        "edges, and the layers sit naturally one over the other. Do not merge garments, and add no clothing that is "
+        f"not listed: no extra t-shirt, vest, scarf, hat or belt. He wears only: {listed}. "
+        + (f"Keep each colour separate: {'; '.join(colours)}. " if colours else "")
+        + "Natural fit and folds for his build. He stands on the studio floor with a soft natural contact shadow "
+        "under his shoes. Photorealistic, sharp, natural skin texture, no text."
+    )
+
+
+def product(what: str) -> str:
+    return (f"Professional e-commerce product photo of this exact {what}, shown alone, laid perfectly flat and neatly "
+            "pressed, front view, centred, the whole garment in frame with even margins, on a plain warm off-white "
+            "seamless studio background, soft even lighting, soft natural shadow. Keep the garment identical to the "
+            "photo: the same colour, fabric texture, pattern, stitching, buttons, labels and proportions. Remove "
+            "everything that is not this garment. Photorealistic, sharp, no text, no watermark.")

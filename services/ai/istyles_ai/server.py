@@ -9,10 +9,11 @@ import psutil
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
-from . import garment, models, tryon
+from . import garment, models, render, tryon
 
 MAX_BYTES = 15 * 1024 * 1024
 app = FastAPI(title="I Styles local AI", version="0.1.0")
+app.include_router(render.router)
 _sem = asyncio.Semaphore(int(os.environ.get("AI_CONCURRENCY", "1")))  # one heavy job at a time
 
 

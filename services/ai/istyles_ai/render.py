@@ -1,0 +1,254 @@
+"""Render broker: GPU image generation runs on a LAN worker (the home PC, FLUX.2 klein 4B, Apache-2.0).
+
+Clients (the local API, scripts) call /render/* on this loopback-only service and wait for the result.
+The worker long-polls /worker/* through the LAN gateway with a bearer token; it never needs an open port.
+Images (including body photos) are held in memory only, never written to disk here, and dropped after delivery.
+"""
+from __future__ import annotations
+import asyncio
+import base64
+import hmac
+import io
+import json
+import os
+import secrets
+import time
+from dataclasses import dataclass, field
+
+from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
+from PIL import Image, ImageOps
+
+from . import outfit_prompt
+
+router = APIRouter()
+MAX_BYTES = 15 * 1024 * 1024
+JOB_TIMEOUT_S = float(os.environ.get("RENDER_JOB_TIMEOUT_S", "300"))
+DISCLAIMER = "AI illustration of the outfit. Not a fit or size preview."
+
+
+@dataclass
+class Job:
+    id: str
+    kind: str
+    prompt: str
+    images: list[bytes]
+    width: int
+    height: int
+    steps: int
+    seeds: list[int]
+    created: float = field(default_factory=time.time)
+    done: asyncio.Event = field(default_factory=asyncio.Event)
+    result: dict | None = None
+    taken: bool = False
+
+
+class Broker:
+    def __init__(self):
+        self.queue: asyncio.Queue[Job] = asyncio.Queue()
+        self.jobs: dict[str, Job] = {}
+        self.worker_seen = 0.0
+        self.worker_info: dict = {}
+
+    def submit(self, job: Job) -> Job:
+        self.jobs[job.id] = job
+        self.queue.put_nowait(job)
+        return job
+
+    async def run(self, job: Job) -> dict:
+        self.submit(job)
+        try:
+            await asyncio.wait_for(job.done.wait(), JOB_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            raise HTTPException(504, "render worker did not answer in time" if job.taken else "render worker is offline")
+        finally:
+            self.jobs.pop(job.id, None)
+        if job.result.get("error"):
+            raise HTTPException(502, f"render failed: {job.result['error']}")
+        return job.result
+
+    async def next(self, wait: float) -> Job | None:
+        deadline = time.time() + wait
+        while True:
+            self.worker_seen = time.time()
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return None
+            try:
+                job = await asyncio.wait_for(self.queue.get(), min(remaining, 5))
+            except asyncio.TimeoutError:
+                continue
+            if job.id in self.jobs and not job.done.is_set():  # skip jobs whose caller already gave up
+                job.taken = True
+                return job
+
+
+BROKER = Broker()
+
+
+def _worker_auth(authorization: str | None):
+    token = os.environ.get("RENDER_WORKER_TOKEN", "")
+    given = (authorization or "").removeprefix("Bearer ").strip()
+    if len(token) < 32 or not hmac.compare_digest(given.encode(), token.encode()):
+        raise HTTPException(401, "unauthorized")
+
+
+def _client_local(request: Request):
+    # client endpoints are for this machine only; the LAN gateway forwards /worker/* and nothing else
+    if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(403, "local clients only")
+    if request.headers.get("x-forwarded-for"):
+        raise HTTPException(403, "local clients only")
+
+
+async def _read_image(f: UploadFile) -> Image.Image:
+    data = await f.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "image too large")
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+        return ImageOps.exif_transpose(im).convert("RGB")
+    except Exception:
+        raise HTTPException(400, "invalid image")
+
+
+def _jpeg(im: Image.Image, max_side: int, q: int = 92) -> bytes:
+    im = im.copy()
+    im.thumbnail((max_side, max_side), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=q)
+    return buf.getvalue()
+
+
+def _png_out(result: dict, fmt: str, extra: dict):
+    imgs = result["images"]
+    if fmt == "png":
+        return Response(base64.b64decode(imgs[0]["png_b64"]), media_type="image/png",
+                        headers={"X-Disclaimer": DISCLAIMER, "X-Seconds": str(imgs[0].get("seconds", ""))})
+    return JSONResponse({"disclaimer": DISCLAIMER, **extra, "worker": result.get("worker", {}), "images": imgs})
+
+
+@router.get("/render/health")
+def render_health(request: Request):
+    _client_local(request)
+    age = time.time() - BROKER.worker_seen if BROKER.worker_seen else None
+    return {"worker_online": age is not None and age < 45, "worker_last_seen_s": None if age is None else round(age, 1),
+            "worker": BROKER.worker_info, "queued": BROKER.queue.qsize()}
+
+
+@router.post("/render/raw")
+async def render_raw(request: Request, images: list[UploadFile] = File(...), prompt: str = Form(...),
+                     width: int = Form(832), height: int = Form(1248), steps: int = Form(4), seeds: str = Form("1"),
+                     ref_max_side: int = Form(1024), format: str = Form("json")):
+    """Low-level: reference images + prompt -> images. Used to tune prompts."""
+    _client_local(request)
+    refs = [_jpeg(await _read_image(f), ref_max_side) for f in images]
+    job = Job(secrets.token_hex(8), "raw", prompt, refs, _dim(width), _dim(height), _steps(steps), _seeds(seeds))
+    return _png_out(await BROKER.run(job), format, {"prompt": prompt})
+
+
+@router.post("/render/tryon")
+async def render_tryon(request: Request, person: UploadFile = File(...), garments: list[UploadFile] = File(...),
+                       outfit: str = Form(...), seeds: str = Form("1,2"), steps: int = Form(4),
+                       framing: str = Form("studio"), garment_side: int = Form(768), format: str = Form("json")):
+    """person photo + garment images + outfit spec (JSON list, same order as garments) -> outfit images.
+
+    outfit item: {"name": "cream overshirt", "slot": "base|mid|outer|bottom|shoes|accessory", "wear": "open|closed|tucked|untucked|..."}
+    """
+    _client_local(request)
+    try:
+        items = [outfit_prompt.Item.parse(x) for x in json.loads(outfit)]
+    except (ValueError, TypeError, KeyError) as e:
+        raise HTTPException(422, f"invalid outfit: {e}")
+    if len(items) != len(garments) or not 1 <= len(items) <= 6:
+        raise HTTPException(422, "outfit needs 1-6 items, one per garment image, in the same order")
+    p_img = await _read_image(person)
+    g_imgs = [await _read_image(g) for g in garments]
+    from . import person_prep
+    try:
+        framed, meta = await asyncio.to_thread(person_prep.frame, p_img, framing)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    prompt = outfit_prompt.build(items, framing)
+    side = max(384, min(int(garment_side), 1024))
+    refs = [_jpeg(framed, 1248, 95)] + [_jpeg(g, side) for g in g_imgs]
+    job = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), _seeds(seeds))
+    res = await BROKER.run(job)
+    res["images"] = await asyncio.to_thread(_finish, framed, meta, res["images"], items, g_imgs)
+    return _png_out(res, format, {"prompt": prompt, "framing": framing})
+
+
+def _finish(framed, meta, images, items, g_imgs):
+    """Restore the real face, then rank by garment colour fidelity (best first)."""
+    from . import outfit_score, person_prep
+    images = person_prep.restore_identity_all(framed, meta, images)
+    slots = outfit_score.scorable_slots(items)
+    for it in images:
+        im = Image.open(io.BytesIO(base64.b64decode(it["png_b64"])))
+        it["check"] = outfit_score.score(im, meta, slots, g_imgs)
+    images.sort(key=lambda it: (it["check"]["colour_delta_e"] is None, it["check"]["colour_delta_e"] or 0))
+    for rank, it in enumerate(images, 1):
+        it["rank"] = rank
+    return images
+
+
+@router.post("/render/product")
+async def render_product(request: Request, image: UploadFile = File(...), what: str = Form(...),
+                         seeds: str = Form("1,2"), format: str = Form("json")):
+    """garment photo -> clean e-commerce product shot."""
+    _client_local(request)
+    what = outfit_prompt.clean_name(what)
+    g = await _read_image(image)
+    job = Job(secrets.token_hex(8), "product", outfit_prompt.product(what), [_jpeg(g, 1024)], 896, 1120, 4, _seeds(seeds))
+    return _png_out(await BROKER.run(job), format, {"what": what})
+
+
+@router.get("/worker/next")
+async def worker_next(wait: float = 25, authorization: str | None = Header(None), x_worker_info: str | None = Header(None)):
+    _worker_auth(authorization)
+    if x_worker_info:
+        try:
+            info = json.loads(x_worker_info)
+            if isinstance(info, dict) and len(x_worker_info) < 2000:
+                BROKER.worker_info = info
+        except ValueError:
+            pass
+    job = await BROKER.next(max(1.0, min(wait, 30)))
+    if job is None:
+        return Response(status_code=204)
+    return {"id": job.id, "kind": job.kind, "prompt": job.prompt, "width": job.width, "height": job.height,
+            "steps": job.steps, "seeds": job.seeds, "images": [base64.b64encode(b).decode() for b in job.images]}
+
+
+@router.post("/worker/result/{job_id}")
+async def worker_result(job_id: str, request: Request, authorization: str | None = Header(None)):
+    _worker_auth(authorization)
+    body = await request.body()
+    if len(body) > 80 * 1024 * 1024:
+        raise HTTPException(413, "too large")
+    job = BROKER.jobs.get(job_id)
+    if job is None:
+        return {"ok": False, "reason": "unknown or expired job"}
+    job.result = json.loads(body)
+    job.done.set()
+    return {"ok": True}
+
+
+def _dim(v: int) -> int:
+    v = max(256, min(int(v), 1536))
+    return v - v % 16
+
+
+def _steps(v: int) -> int:
+    return max(1, min(int(v), 12))
+
+
+def _seeds(s: str) -> list[int]:
+    try:
+        out = [int(x) for x in str(s).split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(422, "seeds must be comma-separated integers")
+    if not 1 <= len(out) <= 4:
+        raise HTTPException(422, "1-4 seeds")
+    return out
