@@ -381,7 +381,17 @@ def main():
                     res = extras.describe(None, job["prompt"], (job.get("extra") or {}).get("max_new_tokens", 300), pipe)
                     log(f"job {job['id']} chat {time.time() - t0:.1f}s")
                 elif job["kind"] == "fashn":
-                    res = fashn(job, pipe)
+                    # fair evaluation: hand FASHN the whole GPU (cutout model to RAM), then take it back
+                    if extras.seg is not None:
+                        extras.seg.to("cpu")
+                    gc.collect(); torch.cuda.empty_cache()
+                    log(f"fashn eval: worker holds {torch.cuda.memory_reserved() / 2**30:.2f} GB, "
+                        f"GPU free {torch.cuda.mem_get_info()[0] / 2**30:.2f} GB")
+                    try:
+                        res = fashn(job, pipe)
+                    finally:
+                        if extras.seg is not None:
+                            extras.seg.to("cuda")
                     log(f"job {job['id']} fashn {time.time() - t0:.1f}s " + json.dumps(res.get("fashn") or res.get("error")))
                 elif job["kind"] == "describe":
                     res = extras.describe(Image.open(io.BytesIO(base64.b64decode(job["images"][0]))).convert("RGB"),

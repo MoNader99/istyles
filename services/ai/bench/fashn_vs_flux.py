@@ -77,14 +77,14 @@ def sheet(rows, path):
     H, pad, head = 720, 16, 64
     font = lambda n: ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", n)
     W = int(H * 2 / 3)
-    img = Image.new("RGB", (pad + 4 * (W + pad), pad + len(rows) * (H + head + 70 + pad)), (246, 243, 239))
+    img = Image.new("RGB", (pad + 3 * (W + pad), pad + len(rows) * (H + head + 70 + pad)), (246, 243, 239))
     d = ImageDraw.Draw(img)
     y = pad
     for title, person, (a, at), (f, ft), (g, gt) in rows:
         d.text((pad, y), title, fill=(20, 20, 20), font=font(26))
         for k, (im, cap, note) in enumerate([(person, "Your photo", ""), (a, "Current app (FLUX.2-klein + face restore)", at),
-                                             (f, "FASHN 1.5, 30 steps (evaluation only)", ft),
-                                             (g, "FASHN 1.5, 20 steps (evaluation only)", gt)]):
+                                             (f, "FASHN 1.5, 20 steps (evaluation only)", ft),
+                                             (g, "", gt)][:3]):
             x = pad + k * (W + pad)
             d.text((x, y + 34), cap, fill=(60, 60, 60), font=font(17))
             if im is not None:
@@ -102,8 +102,8 @@ def main():
     rows, log = [], []
     # one model on the GPU at a time: every app render first, then every FASHN render (model stays loaded)
     apps = [run_app(items) for _, items in OUTFITS]
-    f30 = [run_fashn(items, 30) for _, items in OUTFITS]
-    f20 = [run_fashn(items, 20) for _, items in OUTFITS]
+    f30 = [run_fashn(items, 20) for _, items in OUTFITS]   # 20 steps: the fastest setting that drew the right garment
+    f20 = [(None, '') for _ in OUTFITS]
     for (title, items), a, f, g in zip(OUTFITS, apps, f30, f20):
         for tag, (im, _) in (("app", a), ("fashn30", f), ("fashn20", g)):
             if im is not None:
