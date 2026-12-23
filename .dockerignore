@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/.expo
+**/.venv
+**/*.tsbuildinfo
+.git
+.local
+storage
+apps/mobile
+services/ai/vendor
+services/ai/weights
+infrastructure/docker/secrets
+**/.env
+**/.env.*
+!**/.env.example
