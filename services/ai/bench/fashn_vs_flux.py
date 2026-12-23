@@ -15,6 +15,9 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 SRC, OUT = sys.argv[1], sys.argv[2]
+# FASHN speed settings, e.g. FASHN_ACCEL="cfg_steps=6,cache=2,compile=true,sage=true"
+ACCEL = dict(kv.split("=") for kv in os.environ.get("FASHN_ACCEL", "").split(",") if "=" in kv)
+SKIP_APP = os.environ.get("SKIP_APP") == "1"
 PERSON = os.environ.get("PERSON", os.path.join(SRC, "..", "zesty", "person.bin"))
 
 # (title, [(file, app slot, fashn category, wear)]) - inner layers first: FASHN applies them in this order
@@ -58,10 +61,11 @@ def run_app(items) -> tuple[Image.Image | None, str]:
 def run_fashn(items, steps: int = 30) -> tuple[Image.Image | None, str]:
     for attempt in range(3):
         d = post("/eval/fashn", [("person", f"@{PERSON}"), *[("garments", f"@{os.path.join(SRC, f)}") for f, *_ in items],
-                                 ("categories", ",".join(c for _, _, c, _ in items)), ("steps", str(steps))])
+                                 ("categories", ",".join(c for _, _, c, _ in items)), ("steps", str(steps)),
+                                 *[(k, v) for k, v in ACCEL.items()]])
         if "image_b64" in d:
             s = d["stats"]
-            return _img(d["image_b64"]), (f"{steps} steps: {d['_wall_s']} s total (model load {s['load_s']} s, passes "
+            return _img(d["image_b64"]), (f"{steps} steps {ACCEL}: {d['_wall_s']} s total (model load {s['load_s']} s, passes "
                                           f"{' + '.join(str(p['seconds']) for p in s['passes'])} s), peak {s['peak_vram_gb']} GB, "
                                           f"{s['size'][0]}x{s['size'][1]}")
         time.sleep(5)
@@ -101,7 +105,7 @@ def main():
     person = Image.open(PERSON).convert("RGB")
     rows, log = [], []
     # one model on the GPU at a time: every app render first, then every FASHN render (model stays loaded)
-    apps = [run_app(items) for _, items in OUTFITS]
+    apps = [(None, "not run") if SKIP_APP else run_app(items) for _, items in OUTFITS]
     f30 = [run_fashn(items, 20) for _, items in OUTFITS]   # 20 steps: the fastest setting that drew the right garment
     f20 = [(None, '') for _ in OUTFITS]
     for (title, items), a, f, g in zip(OUTFITS, apps, f30, f20):

@@ -209,7 +209,45 @@ from fashn_vton import TryOnPipeline
 t0 = time.time()
 pipe = TryOnPipeline(weights_dir=sys.argv[1])          # loaded once; the worker stops this process when idle
 from fashn_vton.pipeline import get_rf_schedule
-CFG = {"steps": None, "sample_s": 0.0}
+import fashn_vton.tryon_mmdit as mmdit
+CFG = {"steps": None, "sample_s": 0.0, "cache": 0, "sage": False, "compile": False, "notes": []}
+_sdpa = mmdit._attn_processor
+try:
+    from sageattention import sageattn
+except Exception as e:
+    sageattn = None
+    CFG["notes"].append("sageattention unavailable: " + repr(e)[:120])
+
+
+def _attn(q, k, v):
+    # SageAttention (8-bit attention) when switched on; PyTorch's attention otherwise or if it refuses the shape
+    if CFG["sage"] and sageattn is not None:
+        try:
+            return sageattn(q, k, v, tensor_layout="HND", is_causal=False)
+        except Exception as e:
+            CFG["sage"] = False
+            CFG["notes"].append("sage fell back: " + repr(e)[:160])
+    return _sdpa(q, k, v)
+
+
+mmdit._attn_processor = _attn
+_eager_forward = pipe.tryon_model.forward
+_compiled = {}
+
+
+def _use_compile(on):
+    m = pipe.tryon_model
+    if not on:
+        m.forward = _eager_forward
+        return
+    if "f" not in _compiled:
+        try:
+            _compiled["f"] = torch.compile(_eager_forward, dynamic=False)
+        except Exception as e:
+            CFG["notes"].append("compile unavailable: " + repr(e)[:160])
+            m.forward = _eager_forward
+            return
+    m.forward = _compiled["f"]
 
 
 @torch.inference_mode()
@@ -225,11 +263,14 @@ def fast_sample(*, ca_images, garment_images, person_poses, garment_poses, garme
     kw = {"person_poses": person_poses, "garment_poses": garment_poses, "ca_images": ca_images,
           "garment_images": garment_images, "garment_categories": garment_categories}
     cfg_until = num_timesteps - skip_cfg_last_n_steps if CFG["steps"] is None else min(CFG["steps"], num_timesteps)
+    v, every = None, max(1, int(CFG["cache"] or 1))
     for i, (tc, tp) in enumerate(zip(ts[:-1], ts[1:])):
         tv = torch.full((b,), tc, dtype=dtype, device=device)
         if i < cfg_until:
             pr = m.forward_for_cfg(x, tv, **kw)
             v = pr["v_u"] + guidance_scale * (pr["v_c"] - pr["v_u"])
+        elif v is not None and (i - cfg_until) % every:
+            pass        # step caching: late steps change little, so reuse the previous step's velocity
         else:
             v = m.forward(x, tv, **kw)["x"]
         x = x + (tp - tc) * v
@@ -249,7 +290,10 @@ for line in sys.stdin:
     try:
         job = json.load(open(line.strip()))
         torch.cuda.reset_peak_memory_stats()
-        CFG.update(steps=job.get("cfg_steps"), sample_s=0.0)
+        acc = job.get("accel") or {}
+        CFG.update(steps=job.get("cfg_steps"), sample_s=0.0, cache=int(acc.get("cache", 0)), sage=bool(acc.get("sage")),
+                   notes=[n for n in CFG["notes"] if "unavailable" in n])
+        _use_compile(bool(acc.get("compile")))
         person = Image.open(job["person"]).convert("RGB")
         passes = []
         for g in job["garments"]:      # one garment per call: chain them, each result is the next person image
@@ -260,7 +304,8 @@ for line in sys.stdin:
             person = out.images[0].convert("RGB")
             passes.append({"category": g["category"], "seconds": round(time.time() - t, 1)})
         person.save(job["out"], "PNG")
-        print(json.dumps({"passes": passes, "sampling_s": round(CFG["sample_s"], 1), "cfg_steps": job.get("cfg_steps"), "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+        print(json.dumps({"passes": passes, "sampling_s": round(CFG["sample_s"], 1), "cfg_steps": job.get("cfg_steps"),
+                          "accel": {**acc, "sage_used": CFG["sage"]}, "notes": CFG["notes"][-3:], "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
                           "size": list(person.size)}), flush=True)
     except Exception as e:
         print(json.dumps({"error": repr(e)[-600:]}), flush=True)
@@ -307,6 +352,49 @@ def _fashn_install():
         log(f"fashn eval: install failed: {str(e)[-600:]}")
 
 
+FASHN_ACCEL_TEST = r"""
+import torch, time
+r = {}
+try:
+    f = torch.compile(lambda a, b: torch.nn.functional.gelu(a @ b) * 2)
+    a = torch.randn(256, 256, device="cuda", dtype=torch.bfloat16)
+    f(a, a); torch.cuda.synchronize(); r["compile"] = "ok"
+except Exception as e:
+    r["compile"] = repr(e)[:300]
+try:
+    from sageattention import sageattn
+    q = torch.randn(1, 8, 1024, 128, device="cuda", dtype=torch.bfloat16)
+    o = sageattn(q, q, q, tensor_layout="HND", is_causal=False)
+    ref = torch.nn.functional.scaled_dot_product_attention(q, q, q)
+    r["sage"] = "ok, max diff %.3f" % (o - ref).abs().max().item()
+except Exception as e:
+    r["sage"] = repr(e)[:300]
+print(r)
+"""
+
+
+def _fashn_accel_install():
+    import subprocess
+    try:
+        env = {**os.environ, "HF_HUB_OFFLINE": "0", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+        for n, cmd in enumerate([[FASHN_PY, "-m", "pip", "install", "-q", "triton-windows"],
+                                 [FASHN_PY, "-m", "pip", "install", "-q", "sageattention==1.0.6"]], 1):
+            _fashn_state["accel"] = f"installing {n}/2"
+            t = time.time()
+            r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=1800)
+            log(f"fashn accel: step {n}/2 exit {r.returncode} in {time.time() - t:.0f}s {(r.stderr or '')[-300:]}")
+        open(FASHN_DIR + r"\accel_test.py", "w").write(FASHN_ACCEL_TEST)
+        r = subprocess.run([FASHN_PY, FASHN_DIR + r"\accel_test.py"], env=env, capture_output=True, text=True, timeout=900)
+        log(f"fashn accel: self-test {r.stdout.strip()[-400:]} {r.stderr.strip()[-300:] if r.returncode else ''}")
+        open(FASHN_DIR + r"\accel.done", "w").write(time.strftime("%Y-%m-%d %H:%M"))
+        _fashn_state["accel"] = "ready"
+        if _fashn_proc["p"] is not None and _fashn_proc["p"].poll() is None:
+            _fashn_proc["p"].kill(); _fashn_proc["p"] = None      # next job loads with the new libraries
+    except Exception as e:
+        _fashn_state["accel"] = "failed"
+        log(f"fashn accel: install failed {repr(e)[-300:]}")
+
+
 def fashn(job, pipe):
     """job: images[0] = person, images[1:] = garments; extra.garments = [{category, photo_type}], extra.steps/seed."""
     import subprocess, tempfile, threading
@@ -315,6 +403,11 @@ def fashn(job, pipe):
             _fashn_state["status"] = "installing"
             threading.Thread(target=_fashn_install, daemon=True).start()
         return {"error": f"fashn {_fashn_state['status']}"}
+    if (job.get("extra") or {}).get("accel") and not os.path.exists(FASHN_DIR + r"\accel.done"):
+        if not str(_fashn_state.get("accel", "")).startswith("installing"):
+            _fashn_state["accel"] = "installing"
+            threading.Thread(target=_fashn_accel_install, daemon=True).start()
+        return {"error": f"fashn accel {_fashn_state['accel']}"}
     open(FASHN_DIR + r"\runner.py", "w").write(FASHN_RUNNER)
     ex = job.get("extra") or {}
     # give the GPU to the separate process: park the image pipeline's modules on the CPU while it runs
@@ -332,7 +425,7 @@ def fashn(job, pipe):
 
 
 _fashn_proc = {"p": None, "last": 0.0, "load_s": 0.0, "busy": False}
-FASHN_IDLE_S = 180      # free the GPU for the app's renders when no evaluation ran for 3 minutes
+FASHN_IDLE_S = 900      # kept 15 min (a reload recompiles, ~4 min); the app's own jobs still unload it at once
 
 
 def _fashn_proc_get():
@@ -366,6 +459,7 @@ def _fashn_run(job, ex):
             Image.open(io.BytesIO(base64.b64decode(b))).save(paths[-1])
         spec = {"person": paths[0], "out": os.path.join(d, "out.png"),
                 "steps": int(ex.get("steps", 30)), "seed": int(ex.get("seed", 42)), "cfg_steps": ex.get("cfg_steps"),
+                "accel": ex.get("accel") or {},
                 "garments": [{"path": p, **g} for p, g in zip(paths[1:], ex.get("garments", []))]}
         json.dump(spec, open(os.path.join(d, "job.json"), "w"))
         t = time.time()

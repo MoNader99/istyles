@@ -310,9 +310,13 @@ _FASHN_CATS = {"tops", "bottoms", "one-pieces"}
 @router.post("/eval/fashn")
 async def eval_fashn(request: Request, person: UploadFile = File(...), garments: list[UploadFile] = File(...),
                      categories: str = Form(...), photo_type: str = Form("flat-lay"), steps: int = Form(30),
-                     seed: int = Form(42), cfg_steps: int = Form(-1)):
+                     seed: int = Form(42), cfg_steps: int = Form(6), cache: int = Form(2), sage: bool = Form(True),
+                     compile: bool = Form(True)):
     """EVALUATION ONLY (this machine): FASHN VTON 1.5 on the PC, garments applied one after another.
-    Not used by the app: its human parser is licensed for research/evaluation only. Returns the raw output."""
+    Not used by the app: its human parser is licensed for research/evaluation only. Returns the raw output.
+    Speed defaults measured on the RTX 3060 (2026-12-23), same images on 3 outfits: 20 steps, guidance on the first 6,
+    step caching every 2nd late step, torch.compile + SageAttention -> 11 s per garment (was 42 s). cfg_steps=-1,
+    cache=0, sage=false, compile=false give FASHN's original sampler. The first compiled run takes ~4 minutes."""
     _client_local(request)
     cats = [c.strip() for c in categories.split(",")]
     if len(cats) != len(garments) or not set(cats) <= _FASHN_CATS or photo_type not in ("flat-lay", "model"):
@@ -322,7 +326,8 @@ async def eval_fashn(request: Request, person: UploadFile = File(...), garments:
     imgs = [_jpeg(_decode(await _read_bytes(person)), 1536, 95)] + [_jpeg(_decode(await _read_bytes(g)), 1024, 95) for g in garments]
     job = Job(secrets.token_hex(8), "fashn", "", imgs, steps=steps,
               extra={"garments": [{"category": c, "photo_type": photo_type} for c in cats], "steps": steps, "seed": seed,
-                     "cfg_steps": None if cfg_steps < 0 else min(cfg_steps, steps)})
+                     "cfg_steps": None if cfg_steps < 0 else min(cfg_steps, steps),
+                     "accel": {k: v for k, v in {"cache": max(0, min(cache, 4)), "sage": sage, "compile": compile}.items() if v}})
     res = await BROKER.run(job)
     im = res["images"][0]
     return {"image_b64": im.get("png_b64"), "mime": "image/jpeg", "stats": res.get("fashn"),
