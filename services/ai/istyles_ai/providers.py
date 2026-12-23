@@ -11,7 +11,7 @@ A provider without a key, out of credit, refusing or failing is skipped and rest
 this Mac and the home PC) always remains, so the app keeps working.
 
 Privacy. personal=True marks body photos and try-on results. They go only to "local", unless
-AI_PERSONAL_EXTERNAL=1 is set after the user agreed in the app, and never to Google's free tier (its terms let
+the user consented in the app (BODY_PHOTO_EXTERNAL_AI, passed per request; AI_PERSONAL_EXTERNAL=0 turns it off), and never to Google's free tier (its terms let
 Google use free-tier inputs to improve products, with human review). Nano Banana is also off until
 NANO_BANANA_ENABLED=1 (it has no free tier: billing must be approved first).
 """
@@ -159,22 +159,25 @@ def configured(kind: str) -> tuple[bool, str]:
     return False, f"unknown provider {kind}"
 
 
-def personal_ok(kind: str) -> bool:
+def personal_ok(kind: str, consent: bool = False) -> bool:
+    """Body photos and try-on results: local always. An external provider only when this user's consent record
+    (BODY_PHOTO_EXTERNAL_AI, checked by the API) says yes, AI_PERSONAL_EXTERNAL is not "0" (kill switch), and the
+    provider does not train on inputs (Gemini/Nano Banana: paid tier only)."""
     if kind == "local":
         return True
-    if os.environ.get("AI_PERSONAL_EXTERNAL") != "1":
+    if not consent or os.environ.get("AI_PERSONAL_EXTERNAL") == "0":
         return False
     if kind in ("gemini", "nanobanana"):
         return os.environ.get("GEMINI_PAID") == "1"      # the free tier may train on inputs
     return kind == "claude"
 
 
-def usable(kind: str, model: str, personal: bool) -> tuple[bool, str]:
+def usable(kind: str, model: str, personal: bool, consent: bool = False) -> tuple[bool, str]:
     ok, why = configured(kind)
     if not ok:
         return False, why
-    if personal and not personal_ok(kind):
-        return False, "personal photos stay local"
+    if personal and not personal_ok(kind, consent):
+        return False, "personal photos stay local (no consent for external AI)"
     if kind != "local" and not BUDGET.allows("image" if kind == "nanobanana" else "text"):
         return False, f"spending cap reached (${BUDGET.spent():.2f} of ${BUDGET.limit:.2f})"
     h = _h(f"{kind}:{model}")
@@ -322,12 +325,12 @@ def _run_once(key: str, fn: Callable[[], tuple]) -> tuple:
 
 
 def json_task(task: str, prompt: str, schema: dict, images: list[Image.Image] | None = None, *,
-              local: Callable[[], str | None] | None = None, personal: bool = False, max_tokens: int = 500,
+              local: Callable[[], str | None] | None = None, personal: bool = False, consent: bool = False, max_tokens: int = 500,
               image_side: int = 768, validate: Callable[[str], bool] | None = None) -> tuple[str | None, dict]:
     """Structured JSON answer for a task from the first usable provider. Returns (text, meta)."""
     imgs = [_jpeg(i, image_side) for i in (images or [])]
     providers = chain(task)
-    key = cache.key("llm", task, json.dumps(providers), prompt, json.dumps(schema, sort_keys=True), *imgs, personal)
+    key = cache.key("llm", task, json.dumps(providers), prompt, json.dumps(schema, sort_keys=True), *imgs, personal, consent)
     hit = RESULTS.get(key)
     if hit is not None:
         return hit[0], {**hit[1], "cached": True}
@@ -335,7 +338,7 @@ def json_task(task: str, prompt: str, schema: dict, images: list[Image.Image] | 
     def work():
         tried = []
         for kind, model in providers:
-            ok, why = usable(kind, model, personal)
+            ok, why = usable(kind, model, personal, consent)
             if not ok:
                 tried.append(f"{kind}: {why}")
                 continue
@@ -376,12 +379,12 @@ def json_task(task: str, prompt: str, schema: dict, images: list[Image.Image] | 
 
 
 def image_task(task: str, prompt: str, images: list[Image.Image], *, local: Callable[[], bytes | None],
-               personal: bool = False, image_side: int = 1024) -> tuple[bytes | None, dict]:
+               personal: bool = False, consent: bool = False, image_side: int = 1024) -> tuple[bytes | None, dict]:
     """Image generation for a task (premium product photo, body poses): Nano Banana when enabled, else local."""
     imgs = [_jpeg(i, image_side) for i in images]
     tried = []
     for kind, model in chain(task):
-        ok, why = usable(kind, model, personal)
+        ok, why = usable(kind, model, personal, consent)
         if not ok:
             tried.append(f"{kind}: {why}")
             continue
@@ -421,7 +424,7 @@ def status() -> dict:
         tasks[task] = {"active": next((f"{r['provider']}:{r['model']}" for r in rows if r["usable"]), None), "chain": rows}
     return {"tasks": tasks, "providers": {k: vars(v) for k, v in HEALTH.items()},
             "budget": {"spent_usd": round(BUDGET.spent(), 4), "limit_usd": BUDGET.limit, "file": os.path.abspath(BUDGET.path)},
-            "privacy": {"personal_external": os.environ.get("AI_PERSONAL_EXTERNAL") == "1",
+            "privacy": {"personal_external": "per user consent" if os.environ.get("AI_PERSONAL_EXTERNAL") != "0" else "off",
                         "gemini_paid": os.environ.get("GEMINI_PAID") == "1"}}
 
 

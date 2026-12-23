@@ -57,10 +57,21 @@ def test_personal_photos_never_leave_without_consent_and_paid_tier(monkeypatch):
     img = Image.new("RGB", (64, 64))
     _, meta = P.json_task("verify", uniq(), {}, [img], local=lambda: "{}", personal=True)
     assert meta["provider"] == "local"
-    monkeypatch.setenv("AI_PERSONAL_EXTERNAL", "1")               # consent, but Gemini free tier still refused
-    monkeypatch.setenv("AI_VERIFY", "gemini:m,local")
-    _, meta = P.json_task("verify", uniq(), {}, [img], local=lambda: "{}", personal=True)
+    monkeypatch.setenv("AI_VERIFY", "gemini:m,local")              # consent, but Gemini free tier still refused
+    _, meta = P.json_task("verify", uniq(), {}, [img], local=lambda: "{}", personal=True, consent=True)
     assert meta["provider"] == "local"
+
+
+def test_personal_photos_go_external_only_with_consent_on_the_paid_tier(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "y"); monkeypatch.setenv("GEMINI_PAID", "1"); monkeypatch.setenv("NANO_BANANA_ENABLED", "1")
+    sent = []
+    monkeypatch.setattr(P, "_nanobanana_image", lambda *a: sent.append(1) or b"nb")
+    img = [Image.new("RGB", (16, 16))]
+    assert P.image_task("body_poses", "p", img, local=lambda: b"flux", personal=True)[0] == b"flux"      # no consent
+    assert P.image_task("body_poses", "p", img, local=lambda: b"flux", personal=True, consent=True)[0] == b"nb"
+    monkeypatch.setenv("AI_PERSONAL_EXTERNAL", "0")                                                     # kill switch
+    assert P.image_task("body_poses", "p", img, local=lambda: b"flux", personal=True, consent=True)[0] == b"flux"
+    assert sent == [1]
 
 
 def test_nano_banana_off_until_billing_approved(monkeypatch):

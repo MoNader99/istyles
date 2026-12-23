@@ -1,0 +1,235 @@
+"""Body pose on this Mac, no network: MediaPipe Pose Landmarker (Apache-2.0, weights/mediapipe) for 33 body points,
+OpenCV SFace (Apache-2.0, weights/sface) to check that a generated pose still shows the same person.
+
+detect()      photo -> pose summary: facing, arms, full body in frame, plus try-on advice.
+same_person() two photos -> cosine similarity of the main faces (SFace; >= 0.363 = same person, OpenCV's threshold).
+POSES         the pose suggestions offered after the body photo is processed, each with a check of the result.
+"""
+from __future__ import annotations
+
+import os
+import threading
+
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(__file__)
+POSE_MODEL = os.environ.get("POSE_MODEL", os.path.join(HERE, "..", "weights", "mediapipe", "pose_landmarker_full.task"))
+SFACE = os.environ.get("SFACE_ONNX", os.path.join(HERE, "..", "weights", "sface", "face_recognition_sface_2021dec.onnx"))
+SAME_PERSON = 0.363          # SFace cosine threshold recommended by OpenCV
+
+_LOCK = threading.Lock()     # MediaPipe and OpenCV DNN objects are not thread-safe
+_M: dict = {}
+
+# MediaPipe landmark ids
+NOSE, L_EYE, R_EYE = 0, 2, 5
+L_SH, R_SH, L_EL, R_EL, L_WR, R_WR = 11, 12, 13, 14, 15, 16
+L_HIP, R_HIP, L_KN, R_KN, L_AN, R_AN = 23, 24, 25, 26, 27, 28
+
+ADVICE = {
+    "no_body": "No body found. Stand back so your whole body is in the photo.",
+    "feet_cut_off": "Your feet are cut off. Include your whole body, head to feet.",
+    "head_cut_off": "Your head is cut off. Leave a little space above your head.",
+    "side_on": "You are turned sideways. Face the camera so the clothes can be shown fully.",
+    "back_turned": "Your back is to the camera. Face the camera.",
+    "arms_cover_body": "Your arms cover your body. Let them hang relaxed at your sides.",
+    "arms_raised": "Your arms are raised. Let them hang relaxed at your sides.",
+    "too_small": "You are far from the camera. Come closer so you fill most of the height of the photo.",
+    "several_people": "More than one person is in the photo. A solo photo works best.",
+}
+
+
+def available() -> bool:
+    return os.path.exists(POSE_MODEL)
+
+
+def _landmarker():
+    if "pose" not in _M:
+        from mediapipe.tasks.python import vision
+        from mediapipe.tasks.python.core.base_options import BaseOptions
+        opts = vision.PoseLandmarkerOptions(base_options=BaseOptions(model_asset_path=POSE_MODEL),
+                                            running_mode=vision.RunningMode.IMAGE, num_poses=2,
+                                            min_pose_detection_confidence=0.5)
+        _M["pose"] = vision.PoseLandmarker.create_from_options(opts)
+    return _M["pose"]
+
+
+def landmarks(img: Image.Image) -> list[np.ndarray]:
+    """Each person found: (33, 4) array of x, y (pixels), visibility, presence. Largest person first."""
+    import mediapipe as mp
+    im = img.convert("RGB")
+    s = min(1.0, 1280 / max(im.size))
+    if s < 1:
+        im = im.resize((round(im.width * s), round(im.height * s)), Image.BILINEAR)
+    with _LOCK:
+        res = _landmarker().detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(np.asarray(im))))
+    people = [np.array([[p.x * img.width, p.y * img.height, p.visibility or 0.0, p.presence or 0.0] for p in pl])
+              for pl in res.pose_landmarks]
+    return sorted(people, key=lambda a: -(np.ptp(a[:, 1]) * np.ptp(a[:, 0])))
+
+
+def _seen(a: np.ndarray, i: int, w: int, h: int, v: float = 0.5) -> bool:
+    x, y, vis = a[i, 0], a[i, 1], a[i, 2]
+    return bool(vis >= v and -0.01 * w <= x <= 1.01 * w and -0.01 * h <= y <= 1.01 * h)
+
+
+def describe(a: np.ndarray, w: int, h: int) -> dict:
+    """Pose words from one person's landmarks (image-independent thresholds, relative to the torso)."""
+    sh = (a[L_SH, :2] + a[R_SH, :2]) / 2
+    hip = (a[L_HIP, :2] + a[R_HIP, :2]) / 2
+    torso = max(float(np.linalg.norm(hip - sh)), 1.0)
+    width = abs(float(a[L_SH, 0] - a[R_SH, 0])) / torso
+    face = _seen(a, NOSE, w, h, 0.6) and (_seen(a, L_EYE, w, h, 0.5) or _seen(a, R_EYE, w, h, 0.5))
+    if not face:
+        facing = "back"
+    elif width >= 0.42:
+        facing = "front"
+    elif width >= 0.2:
+        facing = "three_quarter"
+    else:
+        facing = "side"
+    turned = None
+    if facing in ("three_quarter", "side"):
+        turned = "left" if a[NOSE, 0] > sh[0] else "right"      # the side the person turns towards, as seen
+
+    def near(i, j, k=0.45):
+        return float(np.linalg.norm(a[i, :2] - a[j, :2])) < k * torso
+    wrists = [i for i in (L_WR, R_WR) if _seen(a, i, w, h, 0.4)]
+    raised = [i for i in wrists if a[i, 1] < sh[1] - 0.1 * torso]
+    crossed = len(wrists) == 2 and all(sh[1] < a[i, 1] < hip[1] for i in wrists) and \
+        abs(a[L_WR, 0] - a[R_WR, 0]) < 0.35 * torso and \
+        (a[L_WR, 0] - a[R_WR, 0]) * (a[L_SH, 0] - a[R_SH, 0]) < 0          # wrists swapped sides = arms crossed
+    elbows_out = all(abs(a[e, 0] - sh[0]) > abs(a[s_, 0] - sh[0]) + 0.28 * torso for e, s_ in ((L_EL, L_SH), (R_EL, R_SH)))
+    # hands at hip level (pockets, hips): measured -0.14..-0.09 torso above the hip line on real photos;
+    # relaxed arms hang lower, beside the thighs
+    level = all(-0.3 < (a[i, 1] - hip[1]) / torso < 0.15 for i in (L_WR, R_WR))
+    at_hips = len(wrists) == 2 and level and near(L_WR, L_HIP) and near(R_WR, R_HIP)
+    if raised:
+        arms = "raised"
+    elif crossed:
+        arms = "crossed"
+    elif at_hips and elbows_out:
+        arms = "hands_on_hips"
+    elif at_hips:
+        arms = "hands_at_hips"          # in pockets, or resting on the hips (elbows close: 0.15 torso measured)
+    else:
+        arms = "relaxed"
+    stride = abs(float(a[L_AN, 1] - a[R_AN, 1])) / torso
+    xs, ys = a[:, 0], a[:, 1]
+    return {
+        "facing": facing, "turned": turned, "arms": arms,
+        "full_body": bool(_seen(a, L_AN, w, h) and _seen(a, R_AN, w, h)),
+        "head_in_frame": bool(_seen(a, NOSE, w, h, 0.3) and float(a[NOSE, 1]) > 0.02 * h),
+        "stepping": bool(stride > 0.12),
+        "height_share": round(float(min(ys.max(), h) - max(ys.min(), 0)) / h, 2),
+        "box": [round(float(max(xs.min(), 0))), round(float(max(ys.min(), 0))),
+                round(float(min(xs.max(), w))), round(float(min(ys.max(), h)))],
+        "shoulder_ratio": round(width, 2),
+    }
+
+
+def detect(img: Image.Image) -> dict:
+    """Pose summary and try-on advice for a person photo. found=False when no body is visible."""
+    people = landmarks(img)
+    if not people:
+        return {"found": False, "issues": ["no_body"], "advice": [ADVICE["no_body"]]}
+    d = describe(people[0], img.width, img.height)
+    issues = []
+    if not d["full_body"]:
+        issues.append("feet_cut_off")
+    if not d["head_in_frame"]:
+        issues.append("head_cut_off")
+    if d["facing"] == "side":
+        issues.append("side_on")
+    if d["facing"] == "back":
+        issues.append("back_turned")
+    if d["arms"] == "crossed":
+        issues.append("arms_cover_body")
+    if d["arms"] == "raised":
+        issues.append("arms_raised")
+    if d["height_share"] < 0.5:
+        issues.append("too_small")
+    if len(people) > 1:
+        issues.append("several_people")
+    return {"found": True, **d, "people": len(people), "issues": issues, "advice": [ADVICE[i] for i in issues]}
+
+
+# ---------- identity ----------
+
+def _sface():
+    if "sface" not in _M:
+        import cv2
+        _M["sface"] = cv2.FaceRecognizerSF.create(SFACE, "")
+    return _M["sface"]
+
+
+def _face_feature(img: Image.Image):
+    import cv2
+    from . import person_prep
+    a = cv2.cvtColor(np.asarray(img.convert("RGB")), cv2.COLOR_RGB2BGR)
+    s = min(1.0, 1600 / max(a.shape[:2]))
+    if s < 1:
+        a = cv2.resize(a, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    det = cv2.FaceDetectorYN.create(person_prep.YUNET, "", (a.shape[1], a.shape[0]), 0.7)
+    _, faces = det.detect(a)
+    if faces is None or not len(faces):
+        return None
+    f = max(faces, key=lambda r: r[2] * r[3])
+    rec = _sface()
+    return rec.feature(rec.alignCrop(a, f))
+
+
+def same_person(a: Image.Image, b: Image.Image) -> dict:
+    """{"score": cosine, "same": bool} or {"score": None, "same": None, "reason": ...} when a face is missing."""
+    if not os.path.exists(SFACE):
+        return {"score": None, "same": None, "reason": "face recognizer not installed"}
+    with _LOCK:
+        fa, fb = _face_feature(a), _face_feature(b)
+        if fa is None or fb is None:
+            return {"score": None, "same": None, "reason": "no face found"}
+        import cv2
+        score = float(_sface().match(fa, fb, cv2.FaceRecognizerSF_FR_COSINE))
+    return {"score": round(score, 3), "same": score >= SAME_PERSON}
+
+
+# ---------- pose suggestions ----------
+
+POSES: dict[str, dict] = {
+    # "check" is strict: a suggestion is kept only when MediaPipe sees that pose (not the photo's own pose again),
+    # and a pose the photo already shows is not suggested.
+    "front_relaxed": {"label": "Straight on",
+                      "words": "standing straight and facing the camera, both arms hanging straight down beside the body "
+                               "with the hands empty and visible (not in pockets, not on the hips)",
+                      "check": lambda d: d["facing"] == "front" and d["arms"] == "relaxed"},
+    "three_quarter": {"label": "Three-quarter turn",
+                      "words": "standing with the body turned about 30 degrees to one side, face towards the camera, "
+                               "arms relaxed",
+                      "check": lambda d: d["facing"] == "three_quarter" and d["arms"] != "crossed"},
+    "hands_in_pockets": {"label": "Hands in pockets",
+                         "words": "standing facing the camera with both hands casually in the front trouser pockets",
+                         "check": lambda d: d["facing"] in ("front", "three_quarter") and d["arms"] == "hands_at_hips"},
+    "hands_on_hips": {"label": "Hands on hips", "words": "standing facing the camera with both hands on the hips, "
+                                                         "elbows pointing out to the sides",
+                      "check": lambda d: d["facing"] in ("front", "three_quarter") and d["arms"] == "hands_on_hips"},
+    "walking": {"label": "Mid-step", "words": "walking towards the camera mid-step, one foot in front of the other, arms "
+                                              "swinging naturally",
+                "check": lambda d: d["facing"] in ("front", "three_quarter") and d["stepping"]},
+}
+DEFAULT_POSES = ("front_relaxed", "three_quarter", "hands_in_pockets", "walking")
+
+
+def pose_prompt(pose_id: str) -> str:
+    return ("Image 1 shows a person. Show this exact same person: identical face, hairstyle, beard, skin tone, body "
+            "shape and height, wearing exactly the same clothes and shoes with the same colours, fit and details. "
+            f"Change only the pose: {POSES[pose_id]['words']}. Full body from head to feet in frame, the same plain "
+            "studio background and soft lighting, photorealistic, sharp. Do not change the face, the clothes or "
+            "the colours. No text, no watermark.")
+
+
+def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str) -> dict:
+    """Is the generated photo usable: a full body in the asked pose, and the same person (SFace)?"""
+    d = detect(generated)
+    ident = same_person(original, generated)
+    pose_ok = bool(d.get("found")) and d.get("full_body", False) and POSES[pose_id]["check"](d)
+    return {"pose_ok": pose_ok, "pose": {k: d.get(k) for k in ("facing", "turned", "arms", "full_body", "stepping")},
+            "identity": ident, "usable": pose_ok and ident.get("same") is True}

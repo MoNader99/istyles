@@ -268,8 +268,20 @@ async def check_photo(request: Request, person: UploadFile = File(...)):
         return {"usable": False, "issues": ["no_person"], "advice": [str(e)]}
     q = meta["quality"]
     blocking = {"no_face"}
-    return {"usable": not (blocking & set(q["issues"])), "issues": q["issues"], "advice": q["advice"],
-            "face_found": meta["face"] is not None, "feet_visible": meta["feet_visible"]}
+    issues, advice = list(q["issues"]), list(q["advice"])
+    body_pose = None
+    from . import pose
+    if pose.available():
+        try:
+            body_pose = await asyncio.to_thread(pose.detect, img)
+            for i, a in zip(body_pose["issues"], body_pose["advice"]):     # pose advice the framing check lacks
+                if i in ("side_on", "back_turned", "arms_cover_body", "arms_raised") and i not in issues:
+                    issues.append(i); advice.append(a)
+        except Exception:
+            body_pose = None
+    return {"usable": not (blocking & set(issues)), "issues": issues, "advice": advice,
+            "face_found": meta["face"] is not None, "feet_visible": meta["feet_visible"],
+            "pose": {k: body_pose.get(k) for k in ("facing", "turned", "arms", "full_body")} if body_pose and body_pose.get("found") else None}
 
 
 @router.post("/render/stage")
@@ -298,6 +310,114 @@ async def stage_photo(request: Request, person: UploadFile = File(...), image_fo
     b64, mime = person_prep.encode(im, image_format)
     return Response(base64.b64decode(b64), media_type=mime,
                     headers={"X-Photo-Issues": ",".join(meta["quality"]["issues"])})
+
+
+@router.post("/pose/detect")
+async def pose_detect(request: Request, person: UploadFile = File(...)):
+    """MediaPipe pose on this Mac (~15 ms): facing, arms, full body in frame, and retake advice."""
+    _client_local(request)
+    from . import pose
+    if not pose.available():
+        raise HTTPException(503, "pose model not installed")
+    return await asyncio.to_thread(pose.detect, await _read_image(person))
+
+
+@router.post("/render/poses")
+async def render_poses(request: Request, person: UploadFile = File(...), poses: str = Form(""),
+                       external_consent: bool = Form(False), image_format: str = Form("webp"), max_side: int = Form(1536)):
+    """Pose suggestions from the user's body photo: the same person and clothes in other poses (AI_BODY_POSES:
+    Nano Banana only with external_consent from the user's consent record, else FLUX.2 klein on the PC with the
+    real face restored). Each image is checked here (MediaPipe pose + SFace identity); only usable ones return."""
+    _client_local(request)
+    from . import person_prep, pose, providers
+    ids = [p.strip() for p in poses.split(",") if p.strip()] or list(pose.DEFAULT_POSES)
+    if not set(ids) <= set(pose.POSES) or len(ids) > 5 or len(set(ids)) != len(ids):
+        raise HTTPException(422, f"poses: up to 5 of {', '.join(pose.POSES)}")
+    image_format = image_format.lower().replace("jpg", "jpeg")
+    if image_format not in ("png", "jpeg", "webp"):
+        raise HTTPException(422, "image_format must be png, jpeg or webp")
+    max_side = max(512, min(int(max_side or 1536), 4096))
+    p_data = await _read_bytes(person)
+    rkey = cache.key("poses", p_data, ",".join(ids), external_consent, image_format, max_side)
+    hit = cache.RESULTS.get(rkey)
+    if hit is not None:
+        return {**hit, "cached": True}
+    fkey = cache.key("frame", p_data, "studio")
+    framed_meta = cache.FRAMES.get(fkey)
+    if framed_meta is None:
+        try:
+            framed_meta = await asyncio.to_thread(person_prep.frame, _decode(p_data), "studio")
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        cache.FRAMES.put(fkey, framed_meta)
+    framed, meta = framed_meta
+    original = meta["hires"] if meta.get("hires") is not None else framed
+
+    # Poses the photo already shows are not suggested again; the next unused pose takes the place.
+    orig_pose = await asyncio.to_thread(pose.detect, original)
+    if orig_pose.get("found") and not poses.strip():
+        keep = [p for p in ids if not pose.POSES[p]["check"](orig_pose)]
+        spare = [p for p in pose.POSES if p not in ids and not pose.POSES[p]["check"](orig_pose)]
+        ids = (keep + spare)[:len(ids)]
+
+    async def generate(pid: str):
+        prompt = pose.pose_prompt(pid)
+        t = time.time()
+
+        def flux() -> bytes | None:
+            from . import gpu
+            if not gpu.available("generate"):
+                return None
+            job = Job(secrets.token_hex(8), "pose", prompt, [_jpeg(framed, 768, 95)], framed.width, framed.height, 4, [1])
+            try:
+                return base64.b64decode(BROKER.run_sync(job, 300)["images"][0]["png_b64"])
+            except Exception as e:
+                print(f"poses: FLUX job for {pid} failed: {e!r}", flush=True)
+                raise
+
+        try:
+            out, pm = await asyncio.to_thread(providers.image_task, "body_poses", prompt, [original], local=flux,
+                                              personal=True, consent=external_consent)
+        except Exception as e:
+            out, pm = None, {"tried": [type(e).__name__]}
+        return pid, out, pm, time.time() - t
+
+    def finish(pid: str, out: bytes | None, pm: dict, gen_s: float) -> dict:
+        if not out:
+            return {"id": pid, "label": pose.POSES[pid]["label"], "usable": False, "why": "no image model available",
+                    "tried": pm.get("tried")}
+        t = time.time()
+        gen = Image.open(io.BytesIO(out)).convert("RGB")
+        if pm.get("provider") == "local":           # FLUX keeps the framing: paste the real face back when it aligns
+            gen, ident = person_prep.restore_identity(framed, meta, gen)
+        else:
+            ident = {"restored": False, "reason": "external model"}
+        gen = person_prep.restage(gen)
+        chk = pose.check_suggestion(original, gen, pid)
+        if max(gen.size) > max_side:
+            gen.thumbnail((max_side, max_side), Image.LANCZOS)
+        rec = {"id": pid, "label": pose.POSES[pid]["label"], "usable": chk["usable"], "check": chk,
+               "face_restored": ident.get("restored", False), "provider": pm.get("provider"), "model": pm.get("model"),
+               "seconds": round(gen_s + time.time() - t, 1), "width": gen.width, "height": gen.height}
+        if chk["usable"]:
+            rec["image_b64"], rec["mime"] = person_prep.encode(gen, image_format)
+        return rec
+
+    t0 = time.time()
+    made = await asyncio.gather(*[generate(p) for p in ids])     # all renders first: the clean-up jobs
+    results = [await asyncio.to_thread(finish, *m) for m in made]  # then never wait behind them on the PC
+    print(f"poses {len(ids)} in {time.time() - t0:.1f}s: " + ", ".join(
+        f"{r['id']}={'ok' if r['usable'] else 'rejected'}({r.get('provider')},{r.get('seconds')}s,"
+        f"id={((r.get('check') or {}).get('identity') or {}).get('score')},pose={((r.get('check') or {}).get('pose') or {})})"
+        for r in results), flush=True)
+    body = {"disclaimer": "AI-generated poses of your photo. Not a fit or size preview.",
+            "poses": [r for r in results if r["usable"]],
+            "rejected": [{k: r.get(k) for k in ("id", "label", "why", "check", "provider", "tried")} for r in results if not r["usable"]],
+            "photo_pose": {k: orig_pose.get(k) for k in ("facing", "arms")} if orig_pose.get("found") else None,
+            "seconds": round(time.time() - t0, 1)}
+    if body["poses"]:
+        cache.RESULTS.put(rkey, body)
+    return {**body, "cached": False}
 
 
 @router.post("/render/product")
