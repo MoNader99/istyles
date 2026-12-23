@@ -30,10 +30,11 @@
 - Docs: README, API_DOCUMENTATION (+docs/openapi.json), TESTING, KNOWN_LIMITATIONS, docs/DEVICES.md.
 
 - iOS (2026-12-23): Xcode 27.3 + iOS 26.5 runtime; iPhone 17 + iPad Pro 11" builds; Maestro e2e PASS on both.
+  Maestro e2e also PASS on Android phone + tablet (all 4 device types).
   Fixed: iOS 26 translucent header overlapped content (contentInsetAdjustmentBehavior).
 
 ## In progress
-- Run Maestro flows on the Android emulators; extend flows (add item, try-on).
+- Extend Maestro flows (import-link fallback, outfits, try-on).
 ## Blockers
 - none. (Android Studio's optional "Google Play" system image download failed with a network EOF. It is not needed; we use google_apis.)
 ## Decisions

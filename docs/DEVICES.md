@@ -21,3 +21,9 @@ Always run `source scripts/env.sh` first.
 - Android over USB: `adb reverse tcp:8081 tcp:8081 && adb reverse tcp:3000 tcp:3000`, then set `EXPO_PUBLIC_API_URL=http://localhost:3000`.
 - iPhone on Wi-Fi: this exposes the API on the LAN. Set `HOST=0.0.0.0` in apps/api/.env and
   `EXPO_PUBLIC_API_URL=http://<mac-lan-ip>:3000`. Only do this on a trusted home network, and change it back afterwards.
+
+## One Metro for both platforms
+`REACT_NATIVE_PACKAGER_HOSTNAME=10.0.2.2 npx expo start --port 8081 --localhost` serves the Android emulator (10.0.2.2)
+and the iOS simulator (localhost) at once, while Metro stays bound to 127.0.0.1.
+`scripts/e2e-mobile.sh <id>` takes a simulator UDID or an adb serial. On Android it clears app data itself, so the
+dev-server address survives.

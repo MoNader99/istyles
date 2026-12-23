@@ -2,9 +2,20 @@
 # EXPECT_EMPTY=true asserts the account sees no items (used to check account isolation).
 appId: com.istyles.dev
 ---
-- launchApp:
-    clearState: true
-    clearKeychain: true
+# Fresh state. On Android, scripts/e2e-mobile.sh clears app data itself and re-writes the dev-server address
+# (10.0.2.2) that a Maestro clearState would wipe.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - launchApp:
+          clearState: true
+          clearKeychain: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - launchApp
 - extendedWaitUntil:
     visible:
       id: "email"
