@@ -8,7 +8,7 @@ import { assetUrl, authHeaders } from '../core/api';
 export const Screen = ({ children, scroll = true }: { children: ReactNode; scroll?: boolean }) => {
   const { width } = useWindowDimensions();
   const inner = <View style={[s.inner, { maxWidth: width > 700 ? 900 : undefined }]}>{children}</View>;
-  return <SafeAreaView style={s.screen} edges={['bottom']}>{scroll ? <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">{inner}</ScrollView> : inner}</SafeAreaView>;
+  return <SafeAreaView style={s.screen} edges={['bottom']}>{scroll ? <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" contentInsetAdjustmentBehavior="automatic">{inner}</ScrollView> : inner}</SafeAreaView>;
 };
 export const H = ({ children }: { children: ReactNode }) => <Text style={s.h} accessibilityRole="header">{children}</Text>;
 export const P = ({ children, muted }: { children: ReactNode; muted?: boolean }) => <Text style={[s.p, muted && s.muted]}>{children}</Text>;

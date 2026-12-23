@@ -9,10 +9,13 @@ Always run `source scripts/env.sh` first.
   bound to 127.0.0.1 only. The app's Android default API URL is `http://10.0.2.2:3000`.
 - Run one emulator at a time (16 GB RAM).
 
-## iOS simulator (iPhone and iPad)
-- Requires Xcode (installed), the accepted licence (`sudo xcodebuild -license accept`, founder action),
-  and an iOS simulator runtime (Xcode > Settings > Components).
-- The app uses `http://localhost:3000` on iOS, because the simulator shares the Mac's loopback.
+## iOS simulator (verified: iPhone 17 and iPad Pro 11-inch (M5), iOS 26.5, Xcode 27.3)
+- Build and install: `cd apps/mobile && CI=1 npx expo run:ios --no-bundler -d "iPhone 17"`. For iPad, run
+  `xcrun simctl install <ipad-udid> <DerivedData .app>`, because it is the same universal build.
+- Metro: `npx expo start --port 8081 --localhost` (loopback only). The API is `http://localhost:3000`, because the simulator shares the Mac's loopback.
+- Xcode 27 has no Simulator.app. Simulator windows live in **DeviceHub** (`/Applications/Xcode.app/Contents/Applications/DeviceHub.app`).
+  Pick the device in its sidebar. `simctl boot` alone runs headless.
+- iOS offers "Save Password?" after sign-in. This is expected OS behaviour; the e2e flow cold-restarts the app to clear it.
 
 ## Physical devices (not yet tested)
 - Android over USB: `adb reverse tcp:8081 tcp:8081 && adb reverse tcp:3000 tcp:3000`, then set `EXPO_PUBLIC_API_URL=http://localhost:3000`.

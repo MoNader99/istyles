@@ -29,10 +29,13 @@
   unsanitized with a hard-coded MIME type (now re-encoded).
 - Docs: README, API_DOCUMENTATION (+docs/openapi.json), TESTING, KNOWN_LIMITATIONS, docs/DEVICES.md.
 
+- iOS (2026-12-23): Xcode 27.3 + iOS 26.5 runtime; iPhone 17 + iPad Pro 11" builds; Maestro e2e PASS on both.
+  Fixed: iOS 26 translucent header overlapped content (contentInsetAdjustmentBehavior).
+
 ## In progress
-- iPhone/iPad simulators.
+- Run Maestro flows on the Android emulators; extend flows (add item, try-on).
 ## Blockers
-- Xcode 27.3 installed, but the licence is not accepted. Founder must run `sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch`.
+- none. (Android Studio's optional "Google Play" system image download failed with a network EOF. It is not needed; we use google_apis.)
 ## Decisions
 - Try-on: FASHN VTON v1.5 adopted (Apache-2.0). Rejected for licence: CatVTON, IDM-VTON, OOTDiffusion, FitDiT, OmniTry, RMBG-2.0, FASHN parser.
 - `.env` keeps AI_PROVIDER=mock (light, deterministic). Use `scripts/ai.sh start` + `AI_PROVIDER=local` for real try-on.

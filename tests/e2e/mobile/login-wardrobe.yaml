@@ -1,0 +1,52 @@
+# Signs in through the real local API and checks the wardrobe. Run via scripts/e2e-mobile.sh.
+# EXPECT_EMPTY=true asserts the account sees no items (used to check account isolation).
+appId: com.istyles.dev
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- extendedWaitUntil:
+    visible:
+      id: "email"
+    timeout: 60000
+- tapOn:
+    id: "email"
+- inputText: ${EMAIL}
+- tapOn:
+    id: "password"
+- inputText: ${PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: "submit"
+- extendedWaitUntil:  # home screen, or iOS's "Save Password?" sheet covering it (may hide the tree on iPad)
+    visible: "Hello.*|Not Now"
+    timeout: 20000
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 3000
+# Cold restart: removes the OS save-password sheet deterministically on every device, and proves the
+# session survives an app restart (token in SecureStore).
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Hello.*"
+    timeout: 30000
+- tapOn:
+    id: "nav-/wardrobe"
+- extendedWaitUntil:
+    visible: "Favorites"
+    timeout: 15000
+- runFlow:
+    when:
+      true: ${EXPECT_EMPTY == 'true'}
+    commands:
+      - assertVisible: "No items yet."
+- runFlow:
+    when:
+      true: ${EXPECT_EMPTY != 'true'}
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: "item-.*"
+          timeout: 15000
+      - assertNotVisible: "No items yet."
