@@ -249,7 +249,7 @@ POSES: dict[str, dict] = {
                                "with the hands empty and visible (not in pockets, not on the hips)",
                       "check": lambda d: d["facing"] == "front" and d["arms"] == "relaxed"},
     "three_quarter": {"label": "Three-quarter turn",
-                      "words": "standing with the body turned about 30 degrees to one side, face towards the camera, "
+                      "words": "standing with the body turned about 30 degrees to one side, head and face turned to the camera, "
                                "arms relaxed",
                       "check": lambda d: d["facing"] == "three_quarter" and d["arms"] != "crossed"},
     "hands_in_pockets": {"label": "Hands in pockets",
@@ -270,7 +270,8 @@ def pose_prompt(pose_id: str) -> str:
     # copied from image 1, and check_suggestion() rejects a result whose lower face differs from the photo.
     return ("Image 1 shows a person. Show this exact same person: identical face, hairstyle, skin tone, body "
             "shape and height, wearing exactly the same clothes and shoes with the same colours, fit and details. "
-            f"Change only the pose: {POSES[pose_id]['words']}. Full body from head to feet in frame, the same plain "
+            f"Change only the pose: {POSES[pose_id]['words']}. Head held straight and upright, face looking directly "
+            "into the camera. Full body from head to feet in frame, the same plain "
             "studio background and soft lighting, photorealistic, sharp. Do not change the face, the clothes or "
             "the colours. No text, no watermark.")
 

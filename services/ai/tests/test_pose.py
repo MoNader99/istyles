@@ -69,6 +69,14 @@ def test_suggestion_needs_pose_and_same_person(monkeypatch):
     assert P.check_suggestion(img, img, "front_relaxed")["usable"] is False          # unknown is not a pass
 
 
+def test_prompt_asks_for_a_level_face_to_the_camera_for_everyone():
+    for pid in P.POSES:
+        t = P.pose_prompt(pid)
+        assert "straight and upright" in t and "looking directly into the camera" in t
+        assert "tilt" not in t                     # naming it ("not tilted") made the model tilt heads
+        assert "exact same person" in t                                                # no gendered words (see above)
+
+
 def test_prompt_never_names_facial_hair():
     # "beard" in the prompt put beards on women (2026-12-23): no pose prompt may name features the photo may lack
     for pid in P.POSES:
@@ -108,3 +116,4 @@ def test_poses_endpoint_rejects_unknown_poses():
 @pytest.mark.skipif(not P.available(), reason="pose model not downloaded")
 def test_real_model_finds_no_body_on_blank_image():
     assert P.detect(Image.new("RGB", (400, 800), (240, 240, 240)))["issues"] == ["no_body"]
+
