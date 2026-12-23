@@ -4,13 +4,14 @@ import { useCallback, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { wardrobe } from '../../../core/services';
 import { ItemDetailView } from '../../../features/ItemDetail';
-import { Btn, EmptyState, Err, Icon, IconBtn, ItemTile, Overline, Screen, TextTabs, TileSkeleton, Txt, capWidth, columnsFor, useMeasuredWidth } from '../../../ui/kit';
+import { Btn, EmptyState, Err, Icon, IconBtn, ItemTile, Overline, Screen, TextTabs, TileSkeleton, Txt, capWidth, columnsFor, useMeasuredWidth, usePullRefresh } from '../../../ui/kit';
 import { radius, space, useLayout, useTheme } from '../../../ui/theme';
 
 export default function Closet() {
   const t = useTheme();
   const L = useLayout();
   const m = useMeasuredWidth();
+  const refresh = usePullRefresh();
   const [category, setCategory] = useState<string>();
   const [fav, setFav] = useState(false);
   const [q, setQ] = useState('');
@@ -65,7 +66,7 @@ export default function Closet() {
       }} />
       {!split ? <Screen onLayout={m.onLayout}>{grid}</Screen> : (
         <View onLayout={m.onLayout} style={{ flex: 1, flexDirection: 'row', backgroundColor: t.bg }}>
-          <ScrollView style={{ width: listW, flexGrow: 0 }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: space.l, gap: space.l, paddingBottom: 48 }}>
+          <ScrollView refreshControl={refresh} style={{ width: listW, flexGrow: 0 }} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: space.l, gap: space.l, paddingBottom: 48 }}>
             {grid}
           </ScrollView>
           <View style={{ width: paneW, backgroundColor: t.bgGrouped, borderTopLeftRadius: radius.xl, borderCurve: 'continuous', overflow: 'hidden' }}>

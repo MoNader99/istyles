@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { wardrobe } from '../core/services';
-import { AuthImage, Banner, Btn, Chip, ChipRow, Display, Err, Field, Hairline, Icon, IconBtn, Overline, Screen, Skeleton, TextTabs, Txt, capWidth, haptic, useMeasuredWidth, ease, rise } from '../ui/kit';
+import { AuthImage, Banner, Btn, Chip, ChipRow, Display, Err, Field, Hairline, Icon, IconBtn, Overline, Screen, Skeleton, TextTabs, Txt, capWidth, haptic, useMeasuredWidth, usePullRefresh, ease, rise } from '../ui/kit';
 import { radius, space, tileFor, useTheme } from '../ui/theme';
 
 const SWATCH: Record<string, string> = {
@@ -20,6 +20,7 @@ export function ItemDetailView({ id, embedded, paneWidth, onDeleted }: { id: str
   const t = useTheme();
   const qc = useQueryClient();
   const m = useMeasuredWidth();
+  const pull = usePullRefresh();
   const item = useQuery({ queryKey: ['item', id], queryFn: () => wardrobe.get(id), refetchInterval: (q) => (q.state.data?.status === 'PROCESSING' ? 1500 : false) });
   const cats = useQuery({ queryKey: ['categories'], queryFn: wardrobe.categories });
   const [name, setName] = useState('');
@@ -50,7 +51,7 @@ export function ItemDetailView({ id, embedded, paneWidth, onDeleted }: { id: str
   const heart = d ? <IconBtn name={d.isFavorite ? 'heart.fill' : 'heart'} label={d.isFavorite ? 'Remove from favourites' : 'Add to favourites'} color={d.isFavorite ? t.accentText : t.tint}
     onPress={() => { haptic.select(); void wardrobe.favorite(id, !d.isFavorite).then(refresh); }} /> : null;
   const wrap = (children: React.ReactNode) => embedded
-    ? <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: pad, gap: space.xl, paddingBottom: 48 }}>
+    ? <ScrollView refreshControl={pull} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: pad, gap: space.xl, paddingBottom: 48 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>{heart}</View>{children}</ScrollView>
     : <Screen onLayout={m.onLayout}>{children}</Screen>;
   return (

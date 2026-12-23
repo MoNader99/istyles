@@ -5,10 +5,11 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { Children, useEffect, useState, type ReactNode } from 'react';
-import {Platform, Pressable, ScrollView, StyleSheet, Switch, Text as RNText, TextInput as RNTextInput, View, useWindowDimensions, type LayoutChangeEvent, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle} from 'react-native';
+import {Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text as RNText, TextInput as RNTextInput, View, useWindowDimensions, type LayoutChangeEvent, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle} from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, cancelAnimation, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { useQueryClient } from '@tanstack/react-query';
 import { assetUrl, authHeaders } from '../core/api';
 import { ANDROID_SYMBOL } from './android-symbols';
 import { SKELETON, STUDIO, fonts, radius, sans, space, tileFor, type, useTheme } from './theme';
@@ -80,7 +81,23 @@ export function useMeasuredWidth() {
  * Page scaffold. Honours the leading/trailing safe area, which on iPadOS 26 includes the floating sidebar, so content
  * never sits under it. onLayout reports the width that is really available (after the sidebar, before gutters).
  */
+/**
+ * Pull to refresh: drag the page down past the top until it stretches, and everything on screen reloads (every query
+ * that is showing). Used by Screen and by the few scroll views that are not a Screen.
+ */
+export function usePullRefresh() {
+  const qc = useQueryClient();
+  const t = useTheme();
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = async () => {
+    setRefreshing(true); haptic.tap();
+    try { await qc.refetchQueries({ type: 'active' }); } finally { setRefreshing(false); }
+  };
+  return <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={t.text2} colors={[t.text]} />;
+}
+
 export const Screen = ({ children, scroll = true, grouped, padded = true, style, onLayout, maxWidth }: { children: ReactNode; scroll?: boolean; grouped?: boolean; padded?: boolean; style?: StyleProp<ViewStyle>; onLayout?: (e: LayoutChangeEvent) => void; maxWidth?: number }) => {
+  const refresh = usePullRefresh();
   const t = useTheme();
   const mw = useMeasuredWidth();
   const width = mw.full;
@@ -94,7 +111,7 @@ export const Screen = ({ children, scroll = true, grouped, padded = true, style,
   const bg = grouped ? t.bgGrouped : t.bg;
   if (!scroll) return <View style={{ flex: 1, backgroundColor: bg }}>{inner}</View>;
   return (
-    <KeyboardAwareScrollView style={{ backgroundColor: bg }} contentContainerStyle={{ paddingTop: space.s, paddingBottom: 64 }} bottomOffset={24}
+    <KeyboardAwareScrollView refreshControl={refresh} style={{ backgroundColor: bg }} contentContainerStyle={{ paddingTop: space.s, paddingBottom: 64 }} bottomOffset={24}
       contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
       {inner}
     </KeyboardAwareScrollView>
