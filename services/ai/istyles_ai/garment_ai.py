@@ -190,9 +190,16 @@ def measured_colours(img: Image.Image, mask: np.ndarray, k: int = 3) -> list[dic
     return out
 
 
-def analyze(img: Image.Image) -> dict:
+def prepare(img: Image.Image) -> Image.Image:
+    """The one working size for an item photo. check / analyse / catalogue all use it, so their GPU masks and
+    descriptions hit the same cache entries (a different resize gives different bytes and a second GPU pass)."""
     img = img.convert("RGB")
     img.thumbnail((2048, 2048), Image.LANCZOS)
+    return img
+
+
+def analyze(img: Image.Image) -> dict:
+    img = prepare(img)
     mask, seg_src = item_mask(img)
     measured = measured_colours(img, mask)
     item = isolate(img, mask)

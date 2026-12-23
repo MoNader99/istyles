@@ -299,7 +299,7 @@ async def render_product(request: Request, image: UploadFile = File(...), what: 
     _client_local(request)
     what = outfit_prompt.clean_name(what)
     g = await _read_image(image)
-    job = Job(secrets.token_hex(8), "product", outfit_prompt.product(what), [_jpeg(g, 1024)], 896, 1120, 4, _seeds(seeds))
+    job = Job(secrets.token_hex(8), "product", outfit_prompt.product(what), [_jpeg(g, 768)], 768, 960, 4, _seeds(seeds))
     return _png_out(await BROKER.run(job), format, {"what": what})
 
 

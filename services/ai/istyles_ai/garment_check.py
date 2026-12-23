@@ -22,9 +22,9 @@ BLOCKING = {"no_item"}   # everything else is a "retake for a better result" war
 
 def check(img: Image.Image, mask_fn=None) -> dict:
     img = img.convert("RGB")
-    if max(img.size) > 2000:
+    if max(img.size) > 2048:   # same working size as garment_ai.prepare: shares its cached GPU mask
         img = img.copy()
-        img.thumbnail((2000, 2000), Image.LANCZOS)
+        img.thumbnail((2048, 2048), Image.LANCZOS)
     m = mask_fn(img) if mask_fn else np.asarray(cutout.mask(models.get("birefnet", cutout.build), img))
     m = (np.asarray(m) > 128).astype(np.uint8)
     h, w = m.shape

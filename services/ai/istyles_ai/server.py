@@ -86,13 +86,12 @@ async def catalog(image: UploadFile = File(...), what: str = Form("")):
         from .render import BROKER, Job
         import secrets as _s
         if gpu.available("segment") and gpu.available("generate"):
-            img = garment.load(data)
-            img.thumbnail((2048, 2048))
+            img = garment_ai.prepare(garment.load(data))
             mask, _ = garment_ai.item_mask(img)
             item = garment_ai.isolate(img, mask)
             name = what or garment_ai.product_words(garment_ai.parse(gpu.describe(item, garment_ai.PROMPT)))
             job = Job(_s.token_hex(8), "product", outfit_prompt.product(outfit_prompt.clean_name(name)),
-                      [gpu._jpeg(item, 1024)], 896, 1120, 4, [1])
+                      [gpu._jpeg(item, 768)], 768, 960, 4, [1])   # measured: same shot as 1024/896x1120, 13 s vs 20 s
             try:
                 res = BROKER.run_sync(job, 120)
                 return base64.b64decode(res["images"][0]["png_b64"]), "flux2-klein-4b (PC GPU)"
