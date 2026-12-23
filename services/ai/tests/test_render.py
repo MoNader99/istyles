@@ -413,3 +413,16 @@ def test_stylist_weather_feel_and_contradiction():
     assert not stylist.contradicts("A warm layer for a cold day.", {"temp_c": 6})
     assert stylist.contradicts("Light pieces for the heat.", {"temp_c": 4})
     assert not stylist.contradicts("Anything at all here.", None)
+
+
+def test_outfit_without_top_keeps_own_upper_body():
+    from istyles_ai.outfit_prompt import Item, build
+    p = build([Item("Cap", "accessory"), Item("Ski trousers", "bottom"), Item("Boots", "shoes")])
+    assert "except their upper-body clothes" in p and "keep every upper-body layer from image 1" in p
+    assert "Remove all of the clothes" not in p and "their own upper-body clothes from image 1" in p
+    p = build([Item("Tee", "base"), Item("Boots", "shoes")])          # no bottoms: own trousers stay
+    assert "except their trousers" in p and "keep exactly the same trousers" in p
+    p = build([Item("Tee", "base"), Item("Jeans", "bottom")])         # no shoes: own shoes stay, as before
+    assert "except their shoes" in p and "keep exactly the same shoes" in p
+    p = build([Item("Tee", "base"), Item("Jeans", "bottom"), Item("Boots", "shoes")])
+    assert "Remove all of the clothes" in p

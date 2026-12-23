@@ -83,15 +83,28 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True)
     else:
         shoes = []      # feet are outside the photo: never invent legs or shoes
         lines.append("- The legs continue past the bottom edge of the image exactly as in image 1; do not show the feet.")
+    has_full = any(it.slot == "full" for it in items)
+    keep = []                       # body parts the outfit leaves alone keep exactly what the photo shows
+    if not tops and not has_full:
+        keep.append("upper-body clothes")
+        lines.insert(0, "- Upper body: keep every upper-body layer from image 1 exactly as it is, including any jacket, "
+                        "overshirt or knit, with the same colours, sleeve lengths, fit and how open or closed they are. "
+                        "Do not remove, shorten or replace any of them and do not add a new shirt or layer.")
+    if not has_full and not any(it.slot == "bottom" for it in items):
+        keep.append("trousers")
+        lines.append("- Bottoms: keep exactly the same trousers or skirt as in image 1, unchanged.")
+    if not shoes and feet_visible:
+        keep.append("shoes")
     colours = [f"the {it.name} is {it.color}" for it in items if it.color]
-    listed = ", ".join(it.name for it in items)
+    listed = ", ".join(it.name for it in items) + (f", and their own {' and '.join(keep)} from image 1" if keep else "")
     return (
         "Edit image 1. Change only the clothes of the person in image 1. Everything else must stay exactly as in image 1: "
         "the same person with the identical face, eyes, nose, mouth, facial hair, hair, skin tone and expression, the same "
         "body shape, build, height and proportions, the same pose, arms, hands and framing, the same background "
         "and lighting.\n"
-        "Remove all of the clothes the person wears in image 1"
-        + ("" if shoes or not feet_visible else " except the shoes") + " and dress them in this outfit, layered from the inside out:\n" + "\n".join(lines) + "\n"
+        "Remove " + (f"the clothes the person wears in image 1 except their {' and '.join(keep)}" if keep
+                     else "all of the clothes the person wears in image 1")
+        + " and dress them in this outfit, layered from the inside out:\n" + "\n".join(lines) + "\n"
         "Copy every garment exactly from its reference image: the same colour, fabric, knit or weave texture, pattern, "
         "collar, buttons, zips, pockets, cuffs and length. Every garment stays a separate piece with its own clear "
         "edges, and the layers sit naturally one over the other. Do not merge garments, and add no clothing that is "

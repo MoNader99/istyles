@@ -227,6 +227,7 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
           f"issues={meta['quality'].get('issues')} shoes_line={'take off the shoes' in prompt}", flush=True)
     res = await BROKER.run(job)
     res["images"] = await asyncio.to_thread(_finish, framed, meta, res["images"], items, g_imgs, image_format, max_side)
+    print(f"tryon {job.id} identity={[{k: v for k, v in (im.get('identity') or {}).items() if k in ('restored', 'reason', 'cc')} for im in res['images']]}", flush=True)
     extra = {"prompt": prompt, "framing": framing, "photo_quality": meta["quality"]}
     cache.RESULTS.put(rkey, (res, extra))
     return _png_out(res, format, {**extra, "cached": False})
