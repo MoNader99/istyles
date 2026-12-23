@@ -16,6 +16,8 @@ const schema = z.object({
   /** Seeds per outfit render (each seed = one candidate image; more = slower). */
   RENDER_SEEDS: z.string().regex(/^\d+(,\d+){0,3}$/).default('1'),
   LOCAL_AI_URL: z.string().url().default('http://127.0.0.1:8100'),
+  /** Turn each try-on upload into an AI studio photo (poses.ts). 'off' keeps uploads as they are. */
+  STUDIO_MODEL_ON_UPLOAD: z.enum(['on', 'off']).default('on'),
   ANTHROPIC_API_KEY: z.string().optional().default(''),
   JOB_CONCURRENCY: z.coerce.number().int().min(0).max(8).default(1),
   JOB_DEFAULT_TIMEOUT_SEC: z.coerce.number().int().min(5).max(900).default(120),

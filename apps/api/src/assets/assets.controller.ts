@@ -11,6 +11,7 @@ import { SecurityEvents } from '../common/security-events.js';
 import { env } from '../config/env.js';
 import { ConsentService } from '../consent/consent.service.js';
 import { checkGarmentPhoto, checkPersonPhoto } from './photo-check.js';
+import { PosesService } from '../poses/poses.js';
 
 const UPLOADABLE = ['BODY_PHOTO_MEASUREMENT', 'BODY_PHOTO_TRYON', 'GARMENT_ORIGINAL'] as const;
 type Uploadable = (typeof UPLOADABLE)[number];
@@ -19,7 +20,8 @@ type Uploadable = (typeof UPLOADABLE)[number];
 @ApiBearerAuth()
 @Controller('assets')
 export class AssetsController {
-  constructor(private readonly assets: AssetsService, private readonly events: SecurityEvents, private readonly consent: ConsentService) {}
+  constructor(private readonly assets: AssetsService, private readonly events: SecurityEvents, private readonly consent: ConsentService,
+              private readonly poses: PosesService) {}
 
   @Post()
   @ApiConsumes('multipart/form-data')
@@ -28,7 +30,10 @@ export class AssetsController {
     if (!file) throw new BadRequestException('file is required');
     if (!UPLOADABLE.includes(kind as Uploadable)) throw new BadRequestException(`kind must be one of ${UPLOADABLE.join(', ')}`);
     const a = await this.assets.ingestUpload(u.id, kind as Uploadable, file.buffer);
-    return { id: a.id, kind: a.kind, mimeType: a.mimeType, width: a.width, height: a.height, sizeBytes: a.sizeBytes };
+    // a try-on upload is turned into a studio photo on its own (studioJobId null = not started: no consent or quota)
+    const studioJobId = a.kind === 'BODY_PHOTO_TRYON' && !a.sourceAssetId ? await this.poses.studioAfterUpload(u.id, a.id) : undefined;
+    return { id: a.id, kind: a.kind, mimeType: a.mimeType, width: a.width, height: a.height, sizeBytes: a.sizeBytes,
+             ...(studioJobId !== undefined ? { studioJobId } : {}) };
   }
 
   @Get()

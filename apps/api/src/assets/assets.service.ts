@@ -106,7 +106,7 @@ export class AssetsService {
   list(userId: string, kind?: AssetKind) {
     return this.db.asset.findMany({
       where: { userId, status: 'ACTIVE', ...(kind ? { kind } : {}) },
-      select: { id: true, kind: true, mimeType: true, width: true, height: true, sizeBytes: true, isSynthetic: true, createdAt: true },
+      select: { id: true, kind: true, mimeType: true, width: true, height: true, sizeBytes: true, isSynthetic: true, sourceAssetId: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -120,6 +120,11 @@ export class AssetsService {
       where: { id: a.id },
       data: { status: 'DELETED', deletedAt: new Date(), wrappedKey: new Uint8Array(0) },
     });
+    // an AI studio photo goes with the hidden upload it was made from
+    if (a.sourceAssetId) {
+      const src = await this.db.asset.findFirst({ where: { id: a.sourceAssetId, userId, status: 'ACTIVE' }, select: { id: true } });
+      if (src) await this.deleteOwned(userId, src.id);
+    }
   }
 
   async purgeAllForUser(userId: string) {

@@ -82,3 +82,19 @@
   - Kept poses become try-on photos.
 - Maestro flow `tests/e2e/mobile/poses.yaml` passed on the iOS simulator: login → Try On → New poses → grid → Keep (toast; asset becomes BODY_PHOTO_TRYON) → Discard (asset soft-deleted). It ran on a synthetic SCENARIO account; Maestro needs `JAVA_HOME=/opt/homebrew/opt/openjdk@17`.
 - Not yet tested in the app: the "Make poses" job, end to end from the phone. The API side of it was tested.
+
+## 2026-12-23 — Studio photo on upload (founder request)
+- Every try-on upload now gets an automatic `STUDIO_MODEL` job:
+  - It makes a full-length studio photo of the same person and clothes: hands in pockets, or standing straight if that fails.
+  - Pipeline: FLUX on the PC with the real face restored, then MediaPipe pose and SFace identity checks.
+  - Runs locally unless the user has `BODY_PHOTO_EXTERNAL_AI` consent.
+  - If it passes, it becomes the try-on photo (`sourceAssetId` marks it AI-generated) and the upload is kept as `BODY_PHOTO_ORIGINAL`. If not, the upload stays as it is.
+  - Charges one AI_REQUEST credit.
+  - Migration `20261223190000_studio_model` (additive). Backup: `.local/backups/pre-studio-202612231920.dump`.
+- Measured: about 19 s per photo on the RTX 3060.
+  - The fallback pose is rendered only when the first fails.
+  - Yasmine's two uploads were processed locally: both hands-in-pockets, identity 0.92 and 0.79.
+  - A synthetic upload with no face was rejected correctly, so the upload was kept.
+- Tests: API e2e 41 passed, including `studio.e2e-spec.ts`; unit tests 18 passed.
+- The asset e592c5e9 (the founder's reference) is a 1024x1536 PNG uploaded at 03:55 local time, before any person-generation code existed. Our pipeline didn't make it.
+- Mobile: not done. It should show an "AI-generated" label when `sourceAssetId` is set, and progress from `studioJobId`.

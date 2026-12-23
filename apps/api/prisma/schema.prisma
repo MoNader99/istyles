@@ -114,6 +114,7 @@ enum AssetKind {
   GARMENT_PROCESSED
   TRYON_RESULT
   BODY_POSE_SUGGESTION // AI pose suggestion of a body photo; becomes BODY_PHOTO_TRYON when the user keeps it
+  BODY_PHOTO_ORIGINAL // the user's own upload once its AI studio photo replaced it as the try-on photo; kept, not listed
 }
 
 enum AssetStatus {
@@ -122,21 +123,22 @@ enum AssetStatus {
 }
 
 model Asset {
-  id          String      @id @default(uuid()) @db.Uuid
-  userId      String      @db.Uuid
-  kind        AssetKind
-  status      AssetStatus @default(ACTIVE)
-  mimeType    String      @db.VarChar(64)
-  sizeBytes   Int
-  width       Int?
-  height      Int?
-  sha256      String      @db.Char(64) // of sanitized plaintext; per-user dedupe
-  storageKey  String      @unique
-  wrappedKey  Bytes // per-asset data key, wrapped by master key
-  isSynthetic Boolean     @default(false) // true for mock/test outputs
-  createdAt   DateTime    @default(now())
-  deletedAt   DateTime?
-  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id            String      @id @default(uuid()) @db.Uuid
+  userId        String      @db.Uuid
+  kind          AssetKind
+  status        AssetStatus @default(ACTIVE)
+  mimeType      String      @db.VarChar(64)
+  sizeBytes     Int
+  width         Int?
+  height        Int?
+  sha256        String      @db.Char(64) // of sanitized plaintext; per-user dedupe
+  storageKey    String      @unique
+  wrappedKey    Bytes // per-asset data key, wrapped by master key
+  isSynthetic   Boolean     @default(false) // true for mock/test outputs
+  sourceAssetId String?     @db.Uuid // set = AI-generated studio photo made from that upload (BODY_PHOTO_ORIGINAL)
+  createdAt     DateTime    @default(now())
+  deletedAt     DateTime?
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, kind, status])
   @@index([userId, sha256])
@@ -298,6 +300,7 @@ enum JobType {
   TRYON
   RECOMMEND
   POSE_SUGGEST
+  STUDIO_MODEL
 }
 
 enum JobStatus {

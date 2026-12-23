@@ -21,9 +21,12 @@ const Req = z.object({
   idempotencyKey: z.string().min(8).max(100).optional(),
 }).strict();
 type Req = z.infer<typeof Req>;
+const StudioReq = z.object({ personAssetId: z.string().uuid() }).strict();
 
 interface AiPose { id: string; label: string; image_b64?: string; provider?: string; model?: string; check?: { identity?: { score?: number } } }
 
+/** The studio look, in order of preference (the first one that passes the checks is used). */
+const STUDIO_POSES = ['hands_in_pockets', 'front_relaxed'] as const;
 const AI_TIMEOUT_MS = 540_000;      // 4-5 poses on the home GPU (~70 s measured) with room for a cold model load
 const KEEP_UNSAVED_MS = 24 * 3600_000;
 
@@ -40,6 +43,83 @@ export class PosesService implements OnModuleInit {
 
   onModuleInit() {
     this.jobs.register('POSE_SUGGEST', (job, signal) => this.run(job.userId, job.payload as unknown as Req & { external: boolean }, signal));
+    this.jobs.register('STUDIO_MODEL', (job, signal) => this.runStudio(job.userId, job.payload as unknown as { personAssetId: string; external: boolean }, signal));
+  }
+
+  /**
+   * Studio model photo: every try-on upload is turned into a full-length studio shot of the same person and clothes
+   * (hands in pockets, else standing straight) on the app's stage. It passes the same pose + identity checks as pose
+   * suggestions. When one passes, it becomes the try-on photo (sourceAssetId = the upload, so it reads as AI-generated)
+   * and the upload is kept as BODY_PHOTO_ORIGINAL (not listed; shredded with the studio photo). When none passes, the
+   * upload stays the try-on photo. Local GPU only unless the user consented to external AI.
+   */
+  async studio(userId: string, personAssetId: string) {
+    const person = await this.assets.getOwned(userId, personAssetId);
+    if (person.kind !== 'BODY_PHOTO_TRYON' || person.sourceAssetId) throw new BadRequestException('personAssetId must be an uploaded try-on photo');
+    if (!(await this.consent.has(userId, 'BODY_PHOTO_PROCESSING_LOCAL')))
+      throw new ForbiddenException({ message: 'Consent required before processing body photos', consentType: 'BODY_PHOTO_PROCESSING_LOCAL' });
+    const external = await this.consent.has(userId, 'BODY_PHOTO_EXTERNAL_AI');
+    const { job, created } = await this.jobs.enqueue({
+      userId, type: 'STUDIO_MODEL', payload: { personAssetId, external } as Prisma.InputJsonValue,
+      idempotencyKey: `studio:${personAssetId}`, credit: 'AI_REQUEST', timeoutSec: 600, maxAttempts: 1,
+    });
+    return { jobId: job.id, deduplicated: !created };
+  }
+
+  /** Called after an upload: never fails the upload (no consent, quota reached or AI down = the upload stays as is). */
+  async studioAfterUpload(userId: string, personAssetId: string): Promise<string | null | undefined> {
+    if (env().STUDIO_MODEL_ON_UPLOAD !== 'on') return undefined;
+    try {
+      return (await this.studio(userId, personAssetId)).jobId;
+    } catch {
+      return null;
+    }
+  }
+
+  private async runStudio(userId: string, p: { personAssetId: string; external: boolean }, signal: AbortSignal) {
+    const person = await this.assets.readOwned(userId, p.personAssetId).catch(() => { throw new PermanentJobError('photo deleted'); });
+    if (person.asset.kind !== 'BODY_PHOTO_TRYON') throw new PermanentJobError('photo is no longer a try-on photo');
+    const t0 = Date.now();
+    // one pose at a time, in order of preference: the fallback costs GPU time only when the first one fails its checks
+    let best: AiPose | undefined;
+    const rejected: string[] = [];
+    for (const pid of STUDIO_POSES) {
+      const fd = new FormData();
+      fd.append('person', new Blob([new Uint8Array(person.data)]), 'person.jpg');
+      fd.append('poses', pid);
+      fd.append('external_consent', p.external ? 'true' : 'false');
+      fd.append('image_format', 'png');
+      fd.append('max_side', '1536');
+      const r = await fetch(`${env().LOCAL_AI_URL}/render/poses`, { method: 'POST', body: fd, signal: AbortSignal.any([signal, AbortSignal.timeout(AI_TIMEOUT_MS)]) });
+      if (!r.ok) {
+        const msg = (await r.text()).slice(0, 200);
+        if (r.status === 422) throw new PermanentJobError(`studio photo: ${msg}`);
+        throw new Error(`studio photo failed: ${r.status} ${msg}`);
+      }
+      const j = (await r.json()) as { poses?: AiPose[]; rejected?: { id?: string }[] };
+      best = (j.poses ?? []).find((s) => s.id === pid && s.image_b64);
+      if (best) break;
+      rejected.push(pid);
+    }
+    const clean = best ? await sanitizeImage(Buffer.from(best.image_b64!, 'base64'), env().MAX_UPLOAD_BYTES).catch(() => null) : null;
+    await this.db.aiUsage.create({ data: { userId, operation: 'studio_model', provider: p.external ? 'local+external' : 'local',
+      model: (best?.model ?? best?.provider ?? 'none').slice(0, 60), outputUnits: clean ? 1 : 0, durationMs: Date.now() - t0 } });
+    if (!best || !clean) {
+      return { studioAssetId: null, originalAssetId: p.personAssetId,
+               reason: 'No studio photo passed the face and pose checks; your photo is used as it is.',
+               rejected } as unknown as Prisma.InputJsonValue;
+    }
+    // the user may have deleted the upload while this ran: then the studio photo is not kept either
+    const still = await this.db.asset.findFirst({ where: { id: p.personAssetId, userId, kind: 'BODY_PHOTO_TRYON', status: 'ACTIVE' } });
+    if (!still) throw new PermanentJobError('photo deleted');
+    const made = await this.assets.storeSanitized(userId, 'BODY_PHOTO_TRYON', clean.data, clean.mimeType, clean.width, clean.height);
+    await this.db.$transaction([
+      this.db.asset.update({ where: { id: made.id }, data: { sourceAssetId: p.personAssetId } }),
+      this.db.asset.update({ where: { id: p.personAssetId }, data: { kind: 'BODY_PHOTO_ORIGINAL' } }),
+    ]);
+    return { studioAssetId: made.id, originalAssetId: p.personAssetId, pose: best.id, provider: best.provider ?? null,
+             identityScore: typeof best.check?.identity?.score === 'number' ? best.check.identity.score : null,
+             label: 'AI-generated studio photo of your upload' } as unknown as Prisma.InputJsonValue;
   }
 
   async request(userId: string, b: Req) {
@@ -126,6 +206,12 @@ export class PosesController {
   @Post()
   create(@CurrentUser() u: AuthUser, @Body(new ZodPipe(Req)) b: Req) {
     return this.p.request(u.id, b);
+  }
+
+  /** (Re)make the studio photo of an uploaded try-on photo; uploads start this on their own. Poll GET /jobs/:id. */
+  @Post('studio')
+  studio(@CurrentUser() u: AuthUser, @Body(new ZodPipe(StudioReq)) b: z.infer<typeof StudioReq>) {
+    return this.p.studio(u.id, b.personAssetId);
   }
 
   /** Keep a suggestion as a try-on photo. Discard one with DELETE /assets/:id. */
