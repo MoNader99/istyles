@@ -24,7 +24,7 @@ import torch
 from PIL import Image
 
 # Home LAN first (fastest), then the Mac's private Tailscale address for when the Mac is away from home.
-MACS = [m.strip().rstrip("/") for m in os.environ.get("RENDER_MACS", "http://192.168.1.9").split(",") if m.strip()]
+MACS = [m.strip().rstrip("/") for m in os.environ.get("RENDER_MACS", "http://192.168.1.9,http://100.79.220.105").split(",") if m.strip()]
 MAC = MACS[0]
 REPO, REV = "black-forest-labs/FLUX.2-klein-4B", "e7b7dc27f91deacad38e78976d1f2b499d76a294"
 ENV_FILE = r"C:\istyles\worker.env"
