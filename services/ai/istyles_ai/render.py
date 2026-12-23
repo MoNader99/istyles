@@ -42,6 +42,7 @@ class Job:
     done: asyncio.Event = field(default_factory=asyncio.Event)
     result: dict | None = None
     taken: bool = False
+    timeout: float = 0.0                    # 0 = JOB_TIMEOUT_S
 
 
 class Broker:
@@ -60,7 +61,7 @@ class Broker:
         if self.loop is None:
             raise HTTPException(503, "render worker is offline")
         fut = asyncio.run_coroutine_threadsafe(self.run(job), self.loop)
-        return fut.result((timeout or JOB_TIMEOUT_S) + 5)
+        return fut.result((timeout or job.timeout or JOB_TIMEOUT_S) + 5)
 
     def submit(self, job: Job) -> Job:
         self.jobs[job.id] = job
@@ -71,7 +72,7 @@ class Broker:
         self.loop = asyncio.get_running_loop()
         self.submit(job)
         try:
-            await asyncio.wait_for(job.done.wait(), JOB_TIMEOUT_S)
+            await asyncio.wait_for(job.done.wait(), job.timeout or JOB_TIMEOUT_S)
         except asyncio.TimeoutError:
             raise HTTPException(504, "render worker did not answer in time" if job.taken else "render worker is offline")
         finally:
@@ -208,6 +209,12 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
     if hit is not None:
         res, extra = hit
         return _png_out(res, format, {**extra, "cached": True})
+    if tryon_engine() == "fashn":
+        res, extra = await _fashn_tryon(p_data, g_data, items, image_format, max_side)
+        if res is not None:
+            cache.RESULTS.put(rkey, (res, extra))
+            return _png_out(res, format, {**extra, "cached": False})
+        print(f"tryon: FASHN unavailable ({extra.get('why')}), using FLUX", flush=True)
     from . import person_prep
     fkey = cache.key("frame", p_data, framing)
     framed_meta = cache.FRAMES.get(fkey)
@@ -305,6 +312,63 @@ async def render_product(request: Request, image: UploadFile = File(...), what: 
 
 
 _FASHN_CATS = {"tops", "bottoms", "one-pieces"}
+# App slot -> FASHN category, in the order FASHN dresses the person (inner layers first, the coat last).
+FASHN_SLOT = {"full": "one-pieces", "base": "tops", "mid": "tops", "bottom": "bottoms", "outer": "tops"}
+FASHN_ORDER = ("full", "base", "mid", "bottom", "outer")
+
+
+def tryon_engine() -> str:
+    """AI_TRYON=fashn (FASHN VTON 1.5 on the PC; FLUX when FASHN cannot run) or flux."""
+    from . import gpu
+    if os.environ.get("AI_TRYON", "flux") == "fashn" and gpu.available("fashn-eval"):
+        return "fashn"
+    return "flux"
+
+
+def fashn_settings() -> dict:
+    """The quality-preserving FASHN settings measured on the RTX 3060 (2026-12-23): 20 steps, guidance on the first
+    6 (27 s per garment, the same garment as FASHN's own sampler). Step caching and torch.compile are opt-in
+    (FASHN_CACHE=2, FASHN_COMPILE=1): faster (15-20 s) but they change the computation slightly, and compile adds
+    ~4 minutes to the first run after the PC restarts."""
+    accel = {"cache": max(0, min(int(os.environ.get("FASHN_CACHE", "0")), 4)),
+             "compile": os.environ.get("FASHN_COMPILE", "0") == "1"}
+    return {"steps": int(os.environ.get("FASHN_STEPS", "20")), "cfg_steps": int(os.environ.get("FASHN_CFG_STEPS", "6")),
+            "seed": 42, "accel": {k: v for k, v in accel.items() if v}}
+
+
+async def _fashn_tryon(p_data: bytes, g_data: list[bytes], items: list, image_format: str, max_side: int):
+    """Whole outfit with FASHN, garments applied one after another. Shoes and accessories are not supported by
+    FASHN: they are skipped and reported. Returns (result, extra) or (None, {"why": ...})."""
+    from . import person_prep
+    order = sorted((k for k, it in enumerate(items) if it.slot in FASHN_SLOT), key=lambda k: FASHN_ORDER.index(items[k].slot))
+    skipped = [items[k].slot for k in range(len(items)) if items[k].slot not in FASHN_SLOT]
+    if not order:
+        return None, {"why": "no tops, bottoms or one-pieces"}
+    cfg = fashn_settings()
+    imgs = [_jpeg(_decode(p_data), 1536, 95)] + [_jpeg(_decode(g_data[k]), 1024, 95) for k in order]
+    job = Job(secrets.token_hex(8), "fashn", "", imgs, steps=cfg["steps"], timeout=180 + 90 * len(order),
+              extra={"garments": [{"category": FASHN_SLOT[items[k].slot], "photo_type": "flat-lay"} for k in order],
+                     "steps": cfg["steps"], "seed": cfg["seed"], "cfg_steps": min(cfg["cfg_steps"], cfg["steps"]),
+                     "accel": cfg["accel"]})
+    t = time.time()
+    try:
+        res = await BROKER.run(job)
+    except HTTPException as e:
+        return None, {"why": e.detail}
+    out = Image.open(io.BytesIO(base64.b64decode(res["images"][0]["png_b64"]))).convert("RGB")
+    if max_side and max(out.size) > max_side:
+        out.thumbnail((max_side, max_side), Image.LANCZOS)
+    b64, mime = person_prep.encode(out, image_format)
+    stats = res.get("fashn") or {}
+    print(f"tryon {job.id} engine=fashn garments={len(order)} skipped={skipped} {time.time() - t:.1f}s "
+          f"{json.dumps({k: stats.get(k) for k in ('total_s', 'load_s', 'passes')})}", flush=True)
+    img = {"image_b64": b64, "mime": mime, "width": out.width, "height": out.height, "rank": 1,
+           "seconds": stats.get("total_s"), "check": None}
+    if image_format == "png":
+        img["png_b64"] = b64
+    return ({"images": [img], "worker": {"engine": "fashn-vton-1.5", **{k: stats.get(k) for k in ("total_s", "load_s")}}},
+            {"engine": "fashn-vton-1.5", "skipped_slots": skipped, "settings": cfg,
+             "note": "FASHN VTON 1.5 does not render shoes or accessories" if skipped else ""})
 
 
 @router.post("/eval/fashn")

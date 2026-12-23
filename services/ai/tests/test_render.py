@@ -441,3 +441,44 @@ def test_product_shot_becomes_transparent_cutout():
     a = np.asarray(cut)[..., 3]
     assert a[0, 0] == 0 and a[a.shape[0] // 2, a.shape[1] // 2] == 255
     assert garment_ai.transparent(shot, np.zeros((300, 200), np.uint8)) is None
+
+
+def test_fashn_engine_orders_layers_skips_shoes_and_keeps_quality_settings(client, monkeypatch):
+    from istyles_ai import gpu
+    monkeypatch.setenv("AI_TRYON", "fashn")
+    monkeypatch.setattr(gpu, "available", lambda cap: cap == "fashn-eval")
+    out = base64.b64encode(png((9, 9, 9), (576, 864))).decode()
+    seen = {}
+
+    def worker():
+        h = {"Authorization": f"Bearer {TOKEN}"}
+        for _ in range(20):
+            r = client.get("/worker/next?wait=2", headers=h)
+            if r.status_code == 200:
+                job = r.json(); seen.update(job)
+                client.post(f"/worker/result/{job['id']}", headers=h, content=json.dumps(
+                    {"images": [{"png_b64": out}], "fashn": {"total_s": 80.0, "load_s": 0.0}}))
+                return
+
+    t = threading.Thread(target=worker); t.start()
+    outfit = [{"name": "jacket", "slot": "outer"}, {"name": "boots", "slot": "shoes"},
+              {"name": "tee", "slot": "base"}, {"name": "jeans", "slot": "bottom"}]
+    r = client.post("/render/tryon", data={"outfit": json.dumps(outfit), "image_format": "webp"},
+                    files=[("person", ("p.png", png((1, 1, 1), (300, 600))))] +
+                          [("garments", (f"g{k}.png", png((k * 40, 0, 0)))) for k in range(4)])
+    t.join()
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["engine"] == "fashn-vton-1.5" and body["skipped_slots"] == ["shoes"]
+    assert body["images"][0]["mime"] == "image/webp" and body["images"][0]["rank"] == 1
+    ex = seen["extra"]
+    assert [g["category"] for g in ex["garments"]] == ["tops", "bottoms", "tops"]       # tee, jeans, jacket last
+    assert ex["steps"] == 20 and ex["cfg_steps"] == 6 and ex["accel"] == {}            # no speed-for-quality trade
+    assert len(seen["images"]) == 4                                                     # person + 3 garments
+
+
+def test_fashn_engine_falls_back_to_flux_when_pc_lacks_it(monkeypatch):
+    from istyles_ai import gpu
+    monkeypatch.setenv("AI_TRYON", "fashn")
+    monkeypatch.setattr(gpu, "available", lambda cap: False)
+    assert render.tryon_engine() == "flux"

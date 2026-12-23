@@ -16,7 +16,8 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-LANS = [ipaddress.ip_network(n.strip()) for n in os.environ.get("RENDER_LAN", "192.168.1.0/24,100.64.0.0/10").split(",") if n.strip()]
+# 127.0.0.0/8: the Tailscale app on macOS can hand tailnet connections over from 127.0.0.1 (seen 2026-12-23).
+LANS = [ipaddress.ip_network(n.strip()) for n in os.environ.get("RENDER_LAN", "192.168.1.0/24,100.64.0.0/10,127.0.0.0/8").split(",") if n.strip()]
 PC_IPS = {a.strip() for a in os.environ.get("RENDER_PC_IP", "192.168.1.5,100.66.2.26").split(",") if a.strip()}
 UPSTREAM = os.environ.get("RENDER_UPSTREAM", "http://127.0.0.1:8100")
 TOKEN_FILE = os.path.join(REPO, ".local", "render-worker.token")

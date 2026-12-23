@@ -12,6 +12,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from . import providers  # noqa: F401  (loads services/ai/.env before anything reads the environment)
 from . import garment, models, render, tryon
 
 MAX_BYTES = 15 * 1024 * 1024
