@@ -111,6 +111,7 @@ class Extras:
             self.proc = AutoProcessor.from_pretrained(path)
             self.vlm = Qwen3VLForConditionalGeneration.from_pretrained(path, dtype=torch.bfloat16).eval()
             caps += ["describe", "chat"]   # chat: the same model, text only (stylist sentences)
+            caps.append("fashn-eval")      # evaluation only, installed on first request (see fashn())
         except Exception:
             log("description model unavailable: " + traceback.format_exc()[-400:])
         return caps
@@ -193,6 +194,164 @@ def render(pipe, job):
     return {"images": out, "worker": {"encode_s": round(t_enc, 1), "total_s": round(time.time() - t0, 1)}}
 
 
+# ---- FASHN VTON 1.5: EVALUATION ONLY --------------------------------------------------------------------------------
+# Code and weights are Apache-2.0, but it always runs fashn-human-parser, which inherits NVIDIA's SegFormer licence
+# (research/evaluation only, no commercial use). So it lives in its own venv, is installed only when the Mac first asks
+# for an evaluation job, runs in a separate process, and is never used for the app's try-ons.
+FASHN_DIR = r"C:\istyles\fashn"
+FASHN_PY = FASHN_DIR + r"\venv\Scripts\python.exe"
+FASHN_CODE = "https://github.com/fashn-AI/fashn-vton-1.5/archive/194a30deb69ebf9acc445a13a8695a0d85aa16ea.zip"
+FASHN_REV = "b56146615d758bcdfa0af3083b567c459ac8cde5"      # fashn-ai/fashn-vton-1.5 weights on the Hub
+FASHN_RUNNER = r"""
+import json, sys, time, torch
+from PIL import Image
+from fashn_vton import TryOnPipeline
+t0 = time.time()
+pipe = TryOnPipeline(weights_dir=sys.argv[1])          # loaded once; the worker stops this process when idle
+dev = {"cuda": torch.cuda.is_available(), "free_gb": round(torch.cuda.mem_get_info()[0] / 2**30, 2) if torch.cuda.is_available() else 0,
+       "params": {k: str(next(m.parameters()).device) + "/" + str(next(m.parameters()).dtype)
+                  for k, m in vars(pipe).items() if isinstance(m, torch.nn.Module)}}
+print(json.dumps({"ready": True, "load_s": round(time.time() - t0, 1), "device": dev}), flush=True)
+for line in sys.stdin:
+    try:
+        job = json.load(open(line.strip()))
+        torch.cuda.reset_peak_memory_stats()
+        person = Image.open(job["person"]).convert("RGB")
+        passes = []
+        for g in job["garments"]:      # one garment per call: chain them, each result is the next person image
+            t = time.time()
+            out = pipe(person_image=person, garment_image=Image.open(g["path"]).convert("RGB"), category=g["category"],
+                       garment_photo_type=g.get("photo_type", "flat-lay"), num_timesteps=job.get("steps", 30),
+                       seed=job.get("seed", 42))
+            person = out.images[0].convert("RGB")
+            passes.append({"category": g["category"], "seconds": round(time.time() - t, 1)})
+        person.save(job["out"], "PNG")
+        print(json.dumps({"passes": passes, "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+                          "size": list(person.size)}), flush=True)
+    except Exception as e:
+        print(json.dumps({"error": repr(e)[-600:]}), flush=True)
+"""
+_fashn_state = {"status": "not installed"}
+
+
+def _fashn_ready():
+    return os.path.exists(FASHN_DIR + r"\ready")
+
+
+def _fashn_install():
+    import shutil, subprocess
+    try:
+        free = shutil.disk_usage("C:\\").free / 2**30
+        log(f"fashn eval: installing (one time); python {sys.version.split()[0]}, {free:.0f} GB free on C:")
+        if free < 15:
+            raise RuntimeError(f"only {free:.0f} GB free on C:, need 15")
+        os.makedirs(FASHN_DIR + r"\weights\dwpose", exist_ok=True)
+        env = {**os.environ, "HF_HUB_OFFLINE": "0", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+        steps = [
+            [sys.executable, "-c", "pass"] if os.path.exists(FASHN_PY) else [sys.executable, "-m", "venv", FASHN_DIR + r"\venv"],
+            [FASHN_PY, "-m", "pip", "install", "-q", "torch==2.14.1+cu130", "torchvision",
+             "--index-url", "https://download.pytorch.org/whl/cu130"],
+            [FASHN_PY, "-m", "pip", "install", "-q", FASHN_CODE],
+            [FASHN_PY, "-c", "from huggingface_hub import hf_hub_download as d; "
+             f"d('fashn-ai/fashn-vton-1.5', 'model.safetensors', revision='{FASHN_REV}', local_dir=r'{FASHN_DIR}\\weights'); "
+             f"[d('fashn-ai/DWPose', f, local_dir=r'{FASHN_DIR}\\weights\\dwpose') for f in ('yolox_l.onnx', 'dw-ll_ucoco_384.onnx')]; "
+             "from fashn_human_parser import FashnHumanParser; FashnHumanParser(device='cpu')"],
+        ]
+        for n, cmd in enumerate(steps, 1):
+            _fashn_state["status"] = f"installing step {n}/{len(steps)}"
+            t = time.time()
+            r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=3600)
+            log(f"fashn eval: step {n}/{len(steps)} exit {r.returncode} in {time.time() - t:.0f}s")
+            if r.returncode:
+                raise RuntimeError((r.stderr or r.stdout)[-600:])
+        open(FASHN_DIR + r"\runner.py", "w").write(FASHN_RUNNER)
+        open(FASHN_DIR + r"\ready", "w").write(time.strftime("%Y-%m-%d %H:%M"))
+        _fashn_state["status"] = "ready"
+        log("fashn eval: installed")
+    except Exception as e:
+        _fashn_state["status"] = "install failed"
+        log(f"fashn eval: install failed: {str(e)[-600:]}")
+
+
+def fashn(job, pipe):
+    """job: images[0] = person, images[1:] = garments; extra.garments = [{category, photo_type}], extra.steps/seed."""
+    import subprocess, tempfile, threading
+    if not _fashn_ready():
+        if not _fashn_state["status"].startswith("installing"):
+            _fashn_state["status"] = "installing"
+            threading.Thread(target=_fashn_install, daemon=True).start()
+        return {"error": f"fashn {_fashn_state['status']}"}
+    open(FASHN_DIR + r"\runner.py", "w").write(FASHN_RUNNER)
+    ex = job.get("extra") or {}
+    # give the GPU to the separate process: park the image pipeline's modules on the CPU while it runs
+    parked = []
+    for name in ("text_encoder", "transformer"):
+        m = getattr(pipe, name, None)
+        if m is not None and next(m.parameters()).device.type == "cuda":
+            m.to("cpu"); parked.append(m)
+    gc.collect(); torch.cuda.empty_cache()
+    try:
+        return _fashn_run(job, ex)
+    finally:
+        for m in parked:
+            m.to("cuda")
+
+
+_fashn_proc = {"p": None, "last": 0.0, "load_s": 0.0, "busy": False}
+FASHN_IDLE_S = 180      # free the GPU for the app's renders when no evaluation ran for 3 minutes
+
+
+def _fashn_proc_get():
+    import subprocess, threading
+    p = _fashn_proc["p"]
+    if p is not None and p.poll() is None:
+        return p
+    p = subprocess.Popen([FASHN_PY, FASHN_DIR + r"\runner.py", FASHN_DIR + r"\weights"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env={**os.environ, "HF_HUB_OFFLINE": "1"})
+    first = json.loads(p.stdout.readline() or '{"error": "runner did not start"}')
+    if not first.get("ready"):
+        p.kill(); raise RuntimeError(first)
+    _fashn_proc.update(p=p, load_s=first["load_s"])
+    log(f"fashn eval: model loaded in {first['load_s']}s (kept until {FASHN_IDLE_S}s idle) {json.dumps(first.get('device'))}")
+
+    def reaper():
+        while p.poll() is None:
+            time.sleep(15)
+            if not _fashn_proc["busy"] and time.time() - _fashn_proc["last"] > FASHN_IDLE_S:
+                p.kill(); log("fashn eval: idle, model unloaded")
+    threading.Thread(target=reaper, daemon=True).start()
+    return p
+
+
+def _fashn_run(job, ex):
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=FASHN_DIR) as d:
+        paths = []
+        for k, b in enumerate(job["images"]):
+            paths.append(os.path.join(d, f"{k}.png"))
+            Image.open(io.BytesIO(base64.b64decode(b))).save(paths[-1])
+        spec = {"person": paths[0], "out": os.path.join(d, "out.png"),
+                "steps": int(ex.get("steps", 30)), "seed": int(ex.get("seed", 42)),
+                "garments": [{"path": p, **g} for p, g in zip(paths[1:], ex.get("garments", []))]}
+        json.dump(spec, open(os.path.join(d, "job.json"), "w"))
+        t = time.time()
+        cold = _fashn_proc["p"] is None or _fashn_proc["p"].poll() is not None
+        p = _fashn_proc_get()
+        _fashn_proc["busy"] = True
+        try:
+            p.stdin.write(os.path.join(d, "job.json") + "\n"); p.stdin.flush()
+            stats = json.loads(p.stdout.readline() or '{"error": "runner exited"}')
+        finally:
+            _fashn_proc["busy"] = False
+            _fashn_proc["last"] = time.time()
+        if stats.get("error"):
+            log(f"fashn eval failed: {stats['error']}")
+            return {"error": "fashn failed"}
+        buf = io.BytesIO()
+        Image.open(spec["out"]).convert("RGB").save(buf, "JPEG", quality=95)
+    stats.update(total_s=round(time.time() - t, 1), load_s=_fashn_proc["load_s"] if cold else 0.0)
+    return {"images": [{"png_b64": base64.b64encode(buf.getvalue()).decode()}], "fashn": stats}
+
 def main():
     pipe = load()
     extras = Extras()
@@ -211,6 +370,9 @@ def main():
                 log("new worker code on the Mac: restarting")
                 sys.exit(0)
             t0 = time.time()
+            if job["kind"] != "fashn" and _fashn_proc["p"] is not None and _fashn_proc["p"].poll() is None:
+                _fashn_proc["p"].kill(); _fashn_proc["p"] = None    # the app's jobs always get the whole GPU
+                log("fashn eval: unloaded for an app job")
             try:
                 if job["kind"] == "segment":
                     res = extras.segment(Image.open(io.BytesIO(base64.b64decode(job["images"][0]))))
@@ -218,6 +380,9 @@ def main():
                 elif job["kind"] == "chat":
                     res = extras.describe(None, job["prompt"], (job.get("extra") or {}).get("max_new_tokens", 300), pipe)
                     log(f"job {job['id']} chat {time.time() - t0:.1f}s")
+                elif job["kind"] == "fashn":
+                    res = fashn(job, pipe)
+                    log(f"job {job['id']} fashn {time.time() - t0:.1f}s " + json.dumps(res.get("fashn") or res.get("error")))
                 elif job["kind"] == "describe":
                     res = extras.describe(Image.open(io.BytesIO(base64.b64decode(job["images"][0]))).convert("RGB"),
                                           job["prompt"], (job.get("extra") or {}).get("max_new_tokens", 300), pipe)

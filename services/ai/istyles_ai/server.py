@@ -114,7 +114,7 @@ async def catalog(image: UploadFile = File(...), what: str = Form("")):
     data = await read(image)
     from . import cache
     from .render import _mime
-    ckey = cache.key("catalog", data, what)
+    ckey = cache.key("catalog-rgba", data, what)   # v2: transparent output; old opaque entries no longer match
     hit = cache.RESULTS.get(ckey)
     if hit is not None:
         return Response(hit[0], media_type=_mime(hit[0]), headers={"X-Source": hit[1], "X-Cached": "1"})
@@ -133,9 +133,11 @@ async def catalog(image: UploadFile = File(...), what: str = Form("")):
             try:
                 res = BROKER.run_sync(job, 120)
                 shot = Image.open(io.BytesIO(base64.b64decode(res["images"][0]["png_b64"]))).convert("RGB")
-                buf = io.BytesIO()
-                shot.save(buf, "WEBP", quality=90, method=4)   # smallest download at equal quality
-                return buf.getvalue(), "flux2-klein-4b (PC GPU)"
+                cut = garment_ai.transparent(shot, garment_ai.item_mask(shot)[0])   # never an opaque studio box
+                if cut is not None:
+                    buf = io.BytesIO()
+                    cut.save(buf, "WEBP", quality=90, alpha_quality=100, method=4)
+                    return buf.getvalue(), "flux2-klein-4b (PC GPU)"
             except Exception:
                 pass
         return garment.catalog(data, garment.default_mask_fn()), "local cutout"

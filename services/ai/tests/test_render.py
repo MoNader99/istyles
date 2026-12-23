@@ -426,3 +426,18 @@ def test_outfit_without_top_keeps_own_upper_body():
     assert "except their shoes" in p and "keep exactly the same shoes" in p
     p = build([Item("Tee", "base"), Item("Jeans", "bottom"), Item("Boots", "shoes")])
     assert "Remove all of the clothes" in p
+
+
+def test_product_shot_becomes_transparent_cutout():
+    import numpy as np
+    from PIL import Image
+    from istyles_ai import garment_ai
+    shot = Image.new("RGB", (200, 300), (236, 231, 223))           # studio background
+    shot.paste((40, 60, 120), (50, 60, 150, 260))                    # the item
+    mask = np.zeros((300, 200), np.uint8); mask[60:260, 50:150] = 255
+    mask[5:9, 5:9] = 255                                             # a speck that must not survive
+    cut = garment_ai.transparent(shot, mask)
+    assert cut.mode == "RGBA" and cut.size[0] < 200 and cut.size[1] < 300
+    a = np.asarray(cut)[..., 3]
+    assert a[0, 0] == 0 and a[a.shape[0] // 2, a.shape[1] // 2] == 255
+    assert garment_ai.transparent(shot, np.zeros((300, 200), np.uint8)) is None

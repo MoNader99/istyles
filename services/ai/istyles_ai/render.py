@@ -304,6 +304,30 @@ async def render_product(request: Request, image: UploadFile = File(...), what: 
     return _png_out(await BROKER.run(job), format, {"what": what})
 
 
+_FASHN_CATS = {"tops", "bottoms", "one-pieces"}
+
+
+@router.post("/eval/fashn")
+async def eval_fashn(request: Request, person: UploadFile = File(...), garments: list[UploadFile] = File(...),
+                     categories: str = Form(...), photo_type: str = Form("flat-lay"), steps: int = Form(30),
+                     seed: int = Form(42)):
+    """EVALUATION ONLY (this machine): FASHN VTON 1.5 on the PC, garments applied one after another.
+    Not used by the app: its human parser is licensed for research/evaluation only. Returns the raw output."""
+    _client_local(request)
+    cats = [c.strip() for c in categories.split(",")]
+    if len(cats) != len(garments) or not set(cats) <= _FASHN_CATS or photo_type not in ("flat-lay", "model"):
+        raise HTTPException(400, "one category per garment: tops, bottoms or one-pieces; photo_type flat-lay|model")
+    if not 10 <= steps <= 50:
+        raise HTTPException(400, "steps 10-50")
+    imgs = [_jpeg(_decode(await _read_bytes(person)), 1536, 95)] + [_jpeg(_decode(await _read_bytes(g)), 1024, 95) for g in garments]
+    job = Job(secrets.token_hex(8), "fashn", "", imgs, steps=steps,
+              extra={"garments": [{"category": c, "photo_type": photo_type} for c in cats], "steps": steps, "seed": seed})
+    res = await BROKER.run(job)
+    im = res["images"][0]
+    return {"image_b64": im.get("png_b64"), "mime": "image/jpeg", "stats": res.get("fashn"),
+            "label": "FASHN VTON 1.5 evaluation output (not used by the app)"}
+
+
 @router.get("/worker/next")
 async def worker_next(wait: float = 25, authorization: str | None = Header(None), x_worker_info: str | None = Header(None)):
     _worker_auth(authorization)

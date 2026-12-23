@@ -156,6 +156,25 @@ def item_mask(img: Image.Image) -> tuple[np.ndarray, str]:
     return np.asarray(cutout.mask(models.get("birefnet", cutout.build), img)), "birefnet (Mac)"
 
 
+def transparent(shot: Image.Image, mask: np.ndarray, pad: float = 0.04) -> Image.Image | None:
+    """A studio product shot -> RGBA cutout of its largest item, cropped with a small margin (like the local cutout,
+    so every item sits on the board colour instead of a beige box). None when nothing was found."""
+    b = (np.asarray(mask) > 128).astype(np.uint8)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(b, 8)
+    if n < 2:
+        return None
+    k = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[k, cv2.CC_STAT_AREA] < 0.02 * b.size:
+        return None
+    keep = lab == k
+    alpha = np.where(keep, np.asarray(mask), 0).astype(np.uint8)
+    out = shot.convert("RGB").copy()
+    out.putalpha(Image.fromarray(alpha))
+    ys, xs = np.where(keep)
+    m = int(pad * max(np.ptp(xs), np.ptp(ys)))
+    return out.crop((max(0, xs.min() - m), max(0, ys.min() - m), min(shot.width, xs.max() + m + 1), min(shot.height, ys.max() + m + 1)))
+
+
 def isolate(img: Image.Image, mask: np.ndarray) -> Image.Image:
     """The largest item on plain white, cropped with a margin: what the describer sees."""
     b = (mask > 128).astype(np.uint8)
