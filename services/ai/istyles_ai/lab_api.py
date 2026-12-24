@@ -95,7 +95,8 @@ async def lab_describe(request: Request, image: UploadFile = File(...), prompt: 
 
 @router.post("/lab/tryon")
 async def lab_tryon(request: Request, person: UploadFile = File(...), garments: list[UploadFile] = File(...),
-                    outfit: str = Form(...), rules: str = Form(""), seeds: str = Form("1"), person_side: int = Form(768)):
+                    outfit: str = Form(...), rules: str = Form(""), seeds: str = Form("1"), person_side: int = Form(768),
+                    size: str = Form("")):
     """Lab diagnostics for the fictional SCENARIO-* subjects: the try-on images WITH the dress-rule verdict, so a
     blocked result can be looked at and the prompt fixed. The app's /render/tryon still never returns a blocked one."""
     _client_local(request)
@@ -106,6 +107,7 @@ async def lab_tryon(request: Request, person: UploadFile = File(...), garments: 
     g_imgs = [render._decode(await render._read_bytes(g)) for g in garments]
     cover = modesty.cover_layers(items, g_imgs) if dress.hijab else {}
     res, extra = await render._flux_tryon(p_data, items, g_imgs, "studio", 384, max(512, min(int(person_side), 1248)),
-                                          4, seeds, "png", 0, dress, cover, None, False)
+                                          4, seeds, "png", 0, dress, cover, None, False,
+                                          tuple(int(v) for v in size.split("x")) if size else None)
     verdict = await asyncio.to_thread(render._dress_check, res, dress, items, cover)
     return {"images": res["images"], "verdict": verdict, "cover": cover, "prompt": extra.get("prompt")}

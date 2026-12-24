@@ -1,4 +1,5 @@
 """Pose words, retake advice, suggestion checks and endpoint validation. Synthetic landmarks: no model needed."""
+import base64
 import io
 
 import numpy as np
@@ -153,6 +154,38 @@ def test_studio_photo_needs_a_close_face_match(monkeypatch):
     assert len(plain["poses"]) == 1 and "slim build" in prompts_seen[0] and "t-shirt" not in prompts_seen[0]
     assert studio["poses"] == [] and "face match" in studio["rejected"][0]["why"]
     assert "fitted crew-neck t-shirt" in prompts_seen[1] and "sunglasses taken off" in prompts_seen[1]
+
+
+def test_the_paid_studio_photo_gets_the_face_close_up_its_prompt_names(monkeypatch):
+    # the prompt says "image 2 is a close-up of this person's face": the external model was sent image 1 only
+    from istyles_ai import person_prep, providers
+    buf = io.BytesIO(); Image.new("RGB", (256, 384), (200, 200, 200)).save(buf, "PNG"); out = buf.getvalue()
+    monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None, "face": (100, 40, 60, 60)}))
+    monkeypatch.setattr(person_prep, "restage", lambda img: img)
+    monkeypatch.setattr(P, "detect", lambda img: {"found": False})
+    seen = []
+    monkeypatch.setattr(providers, "image_task", lambda kind, prompt, imgs, **k: (seen.append((prompt, len(imgs))) or out, {"provider": "external"}))
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid: {"usable": True, "identity": {"same": True, "score": 0.7}})
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        c.post("/render/poses", data={"studio": "true", "seed": "777", "external_consent": "true"}, files={"person": ("p.png", out)})
+    assert seen and "Image 2 is a close-up" in seen[0][0] and seen[0][1] == 2
+
+
+def test_a_rejected_paid_studio_photo_is_drawn_again_on_the_pc(monkeypatch):
+    from istyles_ai import gpu, person_prep, providers, render
+    buf = io.BytesIO(); Image.new("RGB", (256, 384), (200, 200, 200)).save(buf, "PNG"); out = buf.getvalue()
+    monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None, "face": (100, 40, 60, 60)}))
+    monkeypatch.setattr(person_prep, "restage", lambda img: img)
+    monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g: (g, {"natural": True}))
+    monkeypatch.setattr(P, "detect", lambda img: {"found": False})
+    monkeypatch.setattr(providers, "image_task", lambda kind, prompt, imgs, **k: (out, {"provider": "nanobanana", "model": "nb"}))
+    monkeypatch.setattr(gpu, "available", lambda cap: True)
+    monkeypatch.setattr(render.BROKER, "run_sync", lambda job, timeout=None: {"images": [{"png_b64": base64.b64encode(out).decode()}]})
+    scores = [0.54, 0.7]        # the paid face drifted; the PC's is a close match
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid: {"usable": True, "identity": {"same": True, "score": scores.pop(0)}})
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"studio": "true", "seed": "778", "external_consent": "true"}, files={"person": ("p.png", out)}).json()
+    assert len(r["poses"]) == 1 and r["poses"][0]["provider"] == "local" and "face match 0.54" in r["poses"][0]["paid_rejected"]
 
 
 def test_women_and_men_get_their_own_poses_and_unknown_stays_neutral():

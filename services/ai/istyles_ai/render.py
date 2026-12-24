@@ -268,7 +268,8 @@ def _dress_check(res: dict, dress, items, cover: dict) -> dict:
     return v
 
 
-async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds, image_format, max_side, dress, cover, m=None, retry=False):
+async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds, image_format, max_side, dress, cover, m=None, retry=False,
+                      size: tuple[int, int] | None = None):
     from . import person_prep
     fkey = cache.key("frame", p_data, framing)
     framed_meta = cache.FRAMES.get(fkey)
@@ -283,7 +284,7 @@ async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds,
     prompt = outfit_prompt.build(items, framing, feet_visible=meta["feet_visible"], rules=dress, cover=cover,
                                  face_image=len(items) + 2 if face is not None else None, body=m)
     refs = [_jpeg(framed, pside, 95)] + [_jpeg(g, side) for g in g_imgs] + ([_jpeg(face, 512, 95)] if face is not None else [])
-    job = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), _seeds(seeds))
+    job = Job(secrets.token_hex(8), "tryon", prompt, refs, *(size or framed.size), _steps(steps), _seeds(seeds))
     # Diagnostics only: no images, no garment names.
     print(f"tryon {job.id} slots={[i.slot for i in items]} feet_visible={meta['feet_visible']} "
           f"issues={meta['quality'].get('issues')} shoes_line={'take off the shoes' in prompt}", flush=True)
@@ -293,7 +294,7 @@ async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds,
     if retry and len(job.seeds) == 1 and not _good(res["images"][0]):
         # one version is the fast path (~35 s); a version that misses a piece or the face check gets one more try
         print(f"tryon {job.id} seed {job.seeds[0]} failed a check, trying seed {job.seeds[0] + 1}", flush=True)
-        job2 = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), [job.seeds[0] + 1])
+        job2 = Job(secrets.token_hex(8), "tryon", prompt, refs, *(size or framed.size), _steps(steps), [job.seeds[0] + 1])
         more = (await BROKER.run(job2))["images"]
         more = await asyncio.to_thread(_finish, framed, meta, more, items, g_imgs, image_format, max_side)
         res["images"] = _rank(res["images"] + more)
@@ -301,7 +302,7 @@ async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds,
         # a third leg is never shown: one more version (each seed draws it in ~5% of pictures, 2026-12-24)
         seed = max(job.seeds) + 2
         print(f"tryon {job.id}: an extra leg in every version, trying seed {seed}", flush=True)
-        job3 = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), [seed])
+        job3 = Job(secrets.token_hex(8), "tryon", prompt, refs, *(size or framed.size), _steps(steps), [seed])
         more = await asyncio.to_thread(_finish, framed, meta, (await BROKER.run(job3))["images"], items, g_imgs,
                                        image_format, max_side)
         res["images"] = _rank(res["images"] + more)
@@ -321,6 +322,8 @@ def _finish(framed, meta, images, items, g_imgs, image_format="png", max_side=0)
         slots = [None if s == "shoes" else s for s in slots]
     for it in images:   # score the generated image (generation size, matches meta["mask"]) before upscaling
         im = Image.open(io.BytesIO(base64.b64decode(it["png_b64"])))
+        if im.size != framed.size:      # drawn larger: scored in the layout of meta["mask"]
+            im = im.convert("RGB").resize(framed.size, Image.LANCZOS)
         it["check"] = outfit_score.score(im, meta, slots, g_imgs)
     eyewear = any(it.slot == "accessory" and outfit_prompt.EYEWEAR.search(it.name) for it in items)
     images = person_prep.restore_identity_all(framed, meta, images, image_format, max_side, eyewear=eyewear)
@@ -528,7 +531,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
     # the studio photo is drawn at 1024x1536 (a 2x enlargement of 768x1152 left every face soft, 2026-12-24)
     gw, gh = (STUDIO_W, STUDIO_H) if studio else (framed.width, framed.height)
 
-    async def generate(pid: str):
+    async def generate(pid: str, local_only: bool = False):
         words = pose.studio_words(who) if pid == "studio" else pose.pose_words(pid, sex)
         prompt = (prompts.studio_model(words, m, head_covering=dress.hijab,
                                        face_image=2 if face_ref is not None else None, who=who, build=build) if studio
@@ -549,8 +552,13 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
                 raise
 
         try:
-            out, pm = await asyncio.to_thread(providers.image_task, "body_poses", prompt, [original], local=flux,
-                                              personal=True, consent=external_consent and not dress.child)
+            if local_only:
+                out, pm = await asyncio.to_thread(flux), {"provider": "local", "model": "local"}
+            else:
+                # the prompt names image 2 (the face close-up): the paid model gets it too, not only FLUX (2026-12-24)
+                ext = [original] + ([face_ref] if face_ref is not None and studio else [])
+                out, pm = await asyncio.to_thread(providers.image_task, "body_poses", prompt, ext, local=flux,
+                                                  personal=True, consent=external_consent and not dress.child)
         except Exception as e:
             out, pm = None, {"tried": [type(e).__name__]}
         return pid, out, pm, time.time() - t
@@ -594,6 +602,15 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         print(f"poses {len(ids)}: no image model available, tried={[m[2].get('tried') for m in made]}", flush=True)
         raise HTTPException(503, "The picture studio is offline right now. Try again in a few minutes.")
     results = [await asyncio.to_thread(finish, *m) for m in made]  # then never wait behind them on the PC
+    # a paid picture that fails a check (the face drifted: 0.54 and 0.60 on two of three studio photos, 2026-12-24)
+    # is drawn once more on the PC, where the face comes from the close-up: the user gets a picture, not nothing
+    again = [r["id"] for r in results if not r["usable"] and r.get("provider") not in (None, "local")]
+    if again:
+        redo = {m[0]: m for m in await asyncio.gather(*[generate(p, local_only=True) for p in again]) if m[1]}
+        fixed = {pid: await asyncio.to_thread(finish, *m) for pid, m in redo.items()}
+        for r in fixed.values():
+            r["paid_rejected"] = next(x.get("why") for x in results if x["id"] == r["id"])
+        results = [fixed.get(r["id"], r) for r in results]
     print(f"poses {len(ids)} in {time.time() - t0:.1f}s: " + ", ".join(
         f"{r['id']}={'ok' if r['usable'] else 'rejected'}({r.get('provider')},{r.get('seconds')}s,"
         f"id={((r.get('check') or {}).get('identity') or {}).get('score')},pose={((r.get('check') or {}).get('pose') or {})})"
