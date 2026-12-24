@@ -143,15 +143,23 @@ def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = F
     Every try-on starts from it, so a baggy starting photo never makes the body look larger."""
     # base_layer is the profile's own choice (bra_briefs = a woman, boxers = a man). With no gendered word the model drew
     # a woman with a man's straight body in men's chinos (2026-12-24): the figure and the basics follow the profile.
+    # 2026-12-24 (twice): "a woman with her own natural feminine figure" late in the prompt still gave a man's straight
+    # torso in pleated men's-cut trousers and a man's stance. The subject now says woman/man first, the figure is part
+    # of the body sentence, and the basics are cut for that figure. Unknown profiles stay neutral (never guessed).
     keep = ("Identical face, hairstyle, skin tone and height, with both eyes clearly visible and looking into the camera "
             "and any glasses or sunglasses taken off")
+    who, figure = "person", ""
     if base_layer == "bra_briefs":
-        keep += ". She is a woman with her own natural feminine figure: bust, defined waist and hips"
-        top, legs = "a plain white fitted women's crew-neck t-shirt", "high-waisted dark grey women's slim trousers that follow the waist and hips"
+        who = "woman"
+        figure = ("a woman's body with feminine proportions: shoulders narrower than the hips, a soft rounded bust, "
+                  "a clearly defined narrow waist and gently curved hips and thighs")
+        top, legs = "a plain white fitted women's scoop-neck t-shirt tucked in", "high-waisted black women's skinny jeans"
         if head_covering:
-            top, legs = "a plain white fitted women's long-sleeve top to the wrists", "high-waisted dark grey women's straight trousers to the ankles"
+            top, legs = ("a plain white fitted women's long-sleeve top to the wrists, tucked in",
+                         "high-waisted black women's slim straight jeans to the ankles")
     elif base_layer == "boxers":
-        keep += ". He is a man with his own natural build"
+        who = "man"
+        figure = "a man's body with masculine proportions: shoulders broader than the hips and a straight waist"
         top, legs = "a plain white fitted men's crew-neck t-shirt", "dark grey men's slim straight-leg trousers"
     else:
         top, legs = "a plain white fitted crew-neck t-shirt", "fitted dark grey straight-leg trousers"
@@ -162,5 +170,10 @@ def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = F
         keep += ", and the same head covering worn exactly as in image 1, over all of the hair"
     if face_image:
         keep += ". " + FACE_REF.format(n=face_image)
-    return compose("Image 1 shows a person. Show this exact same person as a clean studio model photo", keep + ". " + body(m, loose_hint=True),
-                   f"Dress them in simple fitted basics: {clothes}. Pose: {pose_words}", PERSON_FRAME)
+    shape = body(m, loose_hint=True)
+    if figure:
+        shape += f"; {figure}"
+    return compose(f"Image 1 shows a {who}. Show this exact same {who} as a clean fashion studio model photo",
+                   keep + ". " + shape,
+                   f"Dress {'her' if who == 'woman' else 'him' if who == 'man' else 'them'} in simple fitted basics: "
+                   f"{clothes}. Pose: {pose_words}", PERSON_FRAME)

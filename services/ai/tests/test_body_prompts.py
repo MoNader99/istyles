@@ -60,8 +60,11 @@ def test_removal_names_the_layer_underneath(monkeypatch):
 
 def test_studio_figure_follows_the_profile():
     w = prompts.studio_model("standing", {"heightCm": 165, "weightKg": 60}, face_image=2, base_layer="bra_briefs")
-    assert "woman with her own natural feminine figure" in w and "women's crew-neck t-shirt" in w and "Image 2 is a close-up" in w
+    # the subject says woman first and the figure sits in the body sentence (a late "feminine figure" still gave a man's torso)
+    assert w.startswith("Image 1 shows a woman. Show this exact same woman") and "Dress her" in w
+    assert "shoulders narrower than the hips" in w and "defined narrow waist" in w and "women's skinny jeans" in w
+    assert "Image 2 is a close-up" in w and "men's" not in w.replace("women's", "")
     m = prompts.studio_model("standing", None, base_layer="boxers")
-    assert "man with his own natural build" in m and "men's" in m and "women" not in m
+    assert m.startswith("Image 1 shows a man.") and "shoulders broader than the hips" in m and "men's" in m and "women" not in m
     n = prompts.studio_model("standing", None)
     assert "woman" not in n and " man " not in n

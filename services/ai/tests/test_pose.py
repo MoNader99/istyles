@@ -148,3 +148,17 @@ def test_studio_photo_needs_a_close_face_match(monkeypatch):
     assert len(plain["poses"]) == 1 and "slim build" in prompts_seen[0] and "t-shirt" not in prompts_seen[0]
     assert studio["poses"] == [] and "face match" in studio["rejected"][0]["why"]
     assert "fitted crew-neck t-shirt" in prompts_seen[1] and "sunglasses taken off" in prompts_seen[1]
+
+
+def test_women_and_men_get_their_own_poses_and_unknown_stays_neutral():
+    # 2026-12-24: one neutral wording made women stand like men. The profile's base layer picks the wording; the arm
+    # position (and so the MediaPipe check) is the same for both.
+    assert P.sex_of("bra_briefs") == "woman" and P.sex_of("boxers") == "man" and P.sex_of("") == "" and P.sex_of("x") == ""
+    for pid in P.POSES:
+        w, m, n = P.pose_words(pid, "woman"), P.pose_words(pid, "man"), P.pose_words(pid, "")
+        assert len({w, m, n}) == 3, pid
+        assert n == P.POSES[pid]["words"]
+        for t in (w, m, P.pose_prompt(pid, sex="woman"), P.pose_prompt(pid, sex="man")):
+            assert not any(x in t.lower() for x in ("beard", "moustache", "mustache", "facial hair", "stubble"))
+    assert "hips gently shifted" in P.pose_words("front_relaxed", "woman")
+    assert "shoulder-width" in P.pose_words("front_relaxed", "man")

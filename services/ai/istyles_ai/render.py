@@ -484,9 +484,10 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
     face_ref = person_prep.face_reference(meta, framed) if studio else None
 
     async def generate(pid: str):
-        prompt = (prompts.studio_model(pose.POSES[pid]["words"], m, head_covering=dress.hijab,
+        sex = pose.sex_of(dress.base_layer)          # women and men get their own pose wording
+        prompt = (prompts.studio_model(pose.pose_words(pid, sex), m, head_covering=dress.hijab,
                                        face_image=2 if face_ref is not None else None, base_layer=dress.base_layer) if studio
-                  else pose.pose_prompt(pid, m))
+                  else pose.pose_prompt(pid, m, sex))
         t = time.time()
 
         def flux() -> bytes | None:

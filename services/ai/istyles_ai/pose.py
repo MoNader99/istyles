@@ -244,32 +244,65 @@ def facial_hair_kept(original: Image.Image, generated: Image.Image) -> dict:
 POSES: dict[str, dict] = {
     # "check" is strict: a suggestion is kept only when MediaPipe sees that pose (not the photo's own pose again),
     # and a pose the photo already shows is not suggested.
+    # "woman"/"man": the wording for that profile (base_layer). The neutral wording made women stand like men, with a
+    # man's straight body (2026-12-24); the arm position stays the same so the same check applies.
     "front_relaxed": {"label": "Straight on",
                       "words": "standing straight and facing the camera, both arms hanging straight down beside the body "
                                "with the hands empty and visible (not in pockets, not on the hips)",
+                      "woman": "standing facing the camera in a relaxed model pose, her weight on one leg with the other "
+                               "knee softly bent and the hips gently shifted to one side, shoulders relaxed, both arms hanging "
+                               "loosely beside the body with the hands empty and visible",
+                      "man": "standing tall and facing the camera, feet shoulder-width apart, shoulders squared, both arms "
+                             "hanging straight down beside the body with the hands empty and visible",
                       "check": lambda d: d["facing"] == "front" and d["arms"] == "relaxed"},
     "three_quarter": {"label": "Three-quarter turn",
                       "words": "standing with the body turned about 30 degrees to one side, head and face turned to the camera, "
                                "arms relaxed",
+                      "woman": "standing with the body turned about 30 degrees to one side, one foot placed slightly in front "
+                               "of the other, hips gently shifted, head and face turned to the camera, arms relaxed",
+                      "man": "standing with the body turned about 30 degrees to one side, feet planted apart, shoulders "
+                             "back, head and face turned to the camera, arms relaxed",
                       "check": lambda d: d["facing"] == "three_quarter" and d["arms"] != "crossed"},
     "hands_in_pockets": {"label": "Hands in pockets",
                          "words": "standing facing the camera with both hands casually in the front trouser pockets",
+                         "woman": "standing facing the camera in a relaxed model pose, her weight on one leg with one hip "
+                                  "gently out and the other knee softly bent, both hands resting lightly at the front pockets "
+                                  "with the thumbs hooked in, elbows soft and close to the waist, shoulders relaxed",
+                         "man": "standing tall facing the camera, feet shoulder-width apart, both hands casually in the "
+                                "front trouser pockets, shoulders relaxed and squared",
                          "check": lambda d: d["facing"] in ("front", "three_quarter") and d["arms"] == "hands_at_hips"},
     "hands_on_hips": {"label": "Hands on hips", "words": "standing facing the camera with both hands on the hips, "
                                                          "elbows pointing out to the sides",
+                      "woman": "standing facing the camera with both hands resting on her waist, elbows out to the sides, "
+                               "her weight on one leg and the hips gently shifted",
+                      "man": "standing tall facing the camera with both hands on the hips, elbows pointing out to the sides, "
+                             "feet shoulder-width apart",
                       "check": lambda d: d["facing"] in ("front", "three_quarter") and d["arms"] == "hands_on_hips"},
     "walking": {"label": "Mid-step", "words": "walking towards the camera mid-step, one foot in front of the other, arms "
                                               "swinging naturally",
+                "woman": "walking towards the camera in a light model walk, one foot placed in front of the other, "
+                         "hips swaying gently, arms swinging softly",
+                "man": "walking towards the camera with a confident stride, one foot in front of the other, arms swinging "
+                       "naturally",
                 "check": lambda d: d["facing"] in ("front", "three_quarter") and d["stepping"]},
 }
 DEFAULT_POSES = ("front_relaxed", "three_quarter", "hands_in_pockets", "walking")
 
 
-def pose_prompt(pose_id: str, m: dict | None = None) -> str:
+def sex_of(base_layer: str) -> str:
+    """The profile's own choice of base layer says who the person is; anything else stays neutral (never guessed)."""
+    return {"bra_briefs": "woman", "boxers": "man"}.get(base_layer or "", "")
+
+
+def pose_words(pose_id: str, sex: str = "") -> str:
+    return POSES[pose_id].get(sex) or POSES[pose_id]["words"]
+
+
+def pose_prompt(pose_id: str, m: dict | None = None, sex: str = "") -> str:
     # Never name facial features the photo may not have (an earlier "beard" here put beards on women): the face is
     # copied from image 1, and check_suggestion() rejects a result whose lower face differs from the photo.
     from . import prompts       # one standard form for every image prompt
-    return prompts.person(f"Change only the pose: {POSES[pose_id]['words']}", m)
+    return prompts.person(f"Change only the pose: {pose_words(pose_id, sex)}", m)
 
 
 def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str) -> dict:

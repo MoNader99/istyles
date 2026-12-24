@@ -178,6 +178,8 @@ export class PosesService implements OnModuleInit {
     fd.append('max_side', '1536');
     const m = await currentMeasurements(this.db, userId);
     if (m) fd.append('body', JSON.stringify(m));
+    const rules = await dressRules(this.db, userId);   // women and men get their own poses
+    fd.append('rules', JSON.stringify({ base_layer: rules.baseLayer, hijab: rules.hijab }));
     const t = AbortSignal.timeout(AI_TIMEOUT_MS);
     const t0 = Date.now();
     const r = await fetch(`${env().LOCAL_AI_URL}/render/poses`, { method: 'POST', body: fd, signal: AbortSignal.any([signal, t]) });
