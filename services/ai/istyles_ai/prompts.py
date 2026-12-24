@@ -137,43 +137,59 @@ FACE_REF = ("Image {n} is a close-up of this person's face: draw the face exactl
             "lips, jawline and skin, sharp and natural, at the size and angle of the head in image 1")
 
 
+FIGURE = {
+    # 2026-12-24: without the figure words FLUX drew women with a man's straight torso; "shoulders narrower than the
+    # hips" (a pear stereotype) is gone again, the person's own shoulders are kept
+    "woman": "a woman's body with feminine proportions: a soft rounded bust, a clearly defined waist and gently curved "
+             "hips and thighs",
+    "man": "a man's body with masculine proportions: shoulders broader than the hips and a straight waist",
+    "boy": "a child's body with the natural proportions of a boy this age",
+    "girl": "a child's body with the natural proportions of a girl this age",
+    "child": "a child's body with the natural proportions of a child this age",
+}
+BASICS = {
+    # the standard basics, cut for the person (men's chinos on a woman made her look like a man)
+    ("man", False): "a plain white fitted men's crew-neck t-shirt, dark grey men's slim straight-leg trousers and plain white sneakers",
+    ("woman", False): "a plain white fitted women's scoop-neck t-shirt tucked in, high-waisted black women's skinny jeans and plain white sneakers",
+    ("woman", True): "a plain white fitted women's long-sleeve top to the wrists, tucked in, high-waisted black women's slim straight jeans to the ankles and plain white sneakers",
+    ("child", False): "a plain white children's crew-neck t-shirt, dark blue children's straight-leg jeans and plain white sneakers",
+    ("child", True): "a plain white children's long-sleeve top to the wrists, dark blue children's straight-leg jeans to the ankles and plain white sneakers",
+    ("", False): "a plain white fitted crew-neck t-shirt, fitted dark grey straight-leg trousers and plain white sneakers",
+    ("", True): "a plain white fitted long-sleeve top to the wrists, fitted dark grey straight-leg trousers to the ankles and plain white sneakers",
+}
+AGE = {"adult": "the same age as in image 1",
+       # without it every child came out as a teenager or an adult (2026-12-24)
+       "child": "exactly the same age as in image 1: a young child with a child's face, height and body"}
+LEGS = {"adult": "true-to-life proportions with long legs: the legs from the hips to the soles are clearly longer than "
+                 "the torso from the shoulders to the hips",
+        "child": "true-to-life proportions for a child of this exact age"}
+CAMERA = ("photographed from a distance with an 85 mm lens and the camera at waist height, so the whole body has natural "
+          "undistorted proportions")
+
+
 def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = False, face_image: int | None = None,
-                 base_layer: str = "") -> str:
-    """The standard base picture of a user: the same face, their true build, plain fitted basics, the studio stage.
-    Every try-on starts from it, so a baggy starting photo never makes the body look larger."""
-    # base_layer is the profile's own choice (bra_briefs = a woman, boxers = a man). With no gendered word the model drew
-    # a woman with a man's straight body in men's chinos (2026-12-24): the figure and the basics follow the profile.
-    # 2026-12-24 (twice): "a woman with her own natural feminine figure" late in the prompt still gave a man's straight
-    # torso in pleated men's-cut trousers and a man's stance. The subject now says woman/man first, the figure is part
-    # of the body sentence, and the basics are cut for that figure. Unknown profiles stay neutral (never guessed).
-    keep = ("Identical face, hairstyle, skin tone and height, with both eyes clearly visible and looking into the camera "
-            "and any glasses or sunglasses taken off")
-    who, figure = "person", ""
-    if base_layer == "bra_briefs":
-        who = "woman"
-        figure = ("a woman's body with feminine proportions: shoulders narrower than the hips, a soft rounded bust, "
-                  "a clearly defined narrow waist and gently curved hips and thighs")
-        top, legs = "a plain white fitted women's scoop-neck t-shirt tucked in", "high-waisted black women's skinny jeans"
-        if head_covering:
-            top, legs = ("a plain white fitted women's long-sleeve top to the wrists, tucked in",
-                         "high-waisted black women's slim straight jeans to the ankles")
-    elif base_layer == "boxers":
-        who = "man"
-        figure = "a man's body with masculine proportions: shoulders broader than the hips and a straight waist"
-        top, legs = "a plain white fitted men's crew-neck t-shirt", "dark grey men's slim straight-leg trousers"
-    else:
-        top, legs = "a plain white fitted crew-neck t-shirt", "fitted dark grey straight-leg trousers"
-        if head_covering:
-            top, legs = "a plain white fitted long-sleeve top to the wrists", "fitted dark grey straight-leg trousers to the ankles"
-    clothes = f"{top}, {legs} and plain white sneakers"
+                 who: str = "") -> str:
+    """The standard base picture of a user: the same face and age, their true build, plain fitted basics cut for them,
+    the studio stage. Every try-on starts from it, so a baggy starting photo never makes the body look larger.
+    who: man | woman | boy | girl | child | "" (the profile's own choice; unknown stays neutral, never guessed)."""
+    child = who in ("boy", "girl", "child")
+    noun = who or "person"
+    age = AGE["child" if child else "adult"]
     if head_covering:
-        keep += ", and the same head covering worn exactly as in image 1, over all of the hair"
+        keep = (f"Identical face, skin tone and height, {age}, with both eyes clearly visible and looking into the camera, "
+                "and the same head covering worn exactly as in image 1, over all of the hair and the neck")
+    else:
+        keep = (f"Identical face, hairstyle, skin tone and height, {age}, with both eyes clearly visible and looking into "
+                "the camera and any glasses or sunglasses taken off")
     if face_image:
-        keep += ". " + FACE_REF.format(n=face_image)
+        keep += ". " + FACE_REF.format(n=face_image).replace(", at the size and angle of the head in image 1", "")
     shape = body(m, loose_hint=True)
-    if figure:
-        shape += f"; {figure}"
-    return compose(f"Image 1 shows a {who}. Show this exact same {who} as a clean fashion studio model photo",
-                   keep + ". " + shape,
-                   f"Dress {'her' if who == 'woman' else 'him' if who == 'man' else 'them'} in simple fitted basics: "
-                   f"{clothes}. Pose: {pose_words}", PERSON_FRAME)
+    if who in FIGURE:
+        shape += "; " + FIGURE[who]
+    if who:
+        shape += "; " + LEGS["child" if child else "adult"]
+    pron = "her" if who in ("woman", "girl") else "him" if who in ("man", "boy") else "them"
+    clothes = BASICS[("child" if child else who if who in ("man", "woman") else "", bool(head_covering) and who != "man")]
+    return compose(f"Image 1 shows a {noun}. Show this exact same {noun} as a clean fashion studio model photo",
+                   keep + ". " + shape, f"Dress {pron} in simple fitted basics: {clothes}. Pose: {pose_words}",
+                   PERSON_FRAME + ", " + CAMERA)

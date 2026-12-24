@@ -10,6 +10,7 @@ Run with a firewall-allowed Python:  python3 services/ai/pc_worker/lan_gateway.p
 import http.server
 import ipaddress
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -22,6 +23,7 @@ PC_IPS = {a.strip() for a in os.environ.get("RENDER_PC_IP", "192.168.1.5,100.66.
 UPSTREAM = os.environ.get("RENDER_UPSTREAM", "http://127.0.0.1:8100")
 TOKEN_FILE = os.path.join(REPO, ".local", "render-worker.token")
 LOG = os.path.join(REPO, ".local", "pc-worker.log")
+LAB_PC = os.path.join(REPO, ".local", "lab", "pc")
 FILES = {"worker.py", "worker.ps1", "setup2.ps1", "tailscale.ps1", "autostart.ps1"}
 # the reviewed, pinned BiRefNet copy (MIT) for the PC: code + safetensors weights only
 BIREFNET = os.path.join(REPO, "services", "ai", "weights", "birefnet")
@@ -76,6 +78,13 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._send(200, open(os.path.join(HERE, name), "rb").read())
         if name.startswith("birefnet/") and name[9:] in BIREFNET_FILES:
             return self._send(200, open(os.path.join(BIREFNET, name[9:]), "rb").read())
+        if name.startswith("lab/") and self.client_address[0] in PC_IPS:
+            # lab training data (synthetic SCENARIO-* images) for the PC's own address only: lab/<run>/<sub>/<file>
+            m = re.fullmatch(r"lab/([A-Za-z0-9_\-]{1,40})/([A-Za-z0-9_\-]{1,40})/([A-Za-z0-9_\-.]{1,80})", name)
+            path = os.path.join(LAB_PC, *m.groups()) if m else ""
+            if path and os.path.isfile(path):
+                return self._send(200, open(path, "rb").read())
+            return self.send_error(404)
         if name == "worker.env" and self.client_address[0] in PC_IPS and os.path.exists(TOKEN_FILE):
             tok = open(TOKEN_FILE).read().strip()
             return self._send(200, f"RENDER_WORKER_TOKEN={tok}\n".encode())

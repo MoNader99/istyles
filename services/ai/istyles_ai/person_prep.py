@@ -389,9 +389,14 @@ def natural_or_restored(framed: Image.Image, meta: dict, out: Image.Image, eyewe
     naturally. Pasting the photo's face is the fallback only; a pasted face cannot wear glasses, so with eyewear it is
     marked and ranked last. (A paste around generated glasses was tried and looked stitched, 2026-12-23.)"""
     from . import pose
-    k = UP if meta.get("hires") is not None else 1
-    whole = upscale(out, k) if k > 1 else out
     ref = meta.get("hires") if meta.get("hires") is not None else framed
+    if out.size == framed.size:
+        k = UP if meta.get("hires") is not None else 1
+        whole = upscale(out, k) if k > 1 else out
+    else:
+        # drawn at another size (the studio photo, 1024x1536): brought to the layout of ref, the same 2:3 frame
+        whole = out.resize(ref.size, Image.LANCZOS) if out.size != ref.size else out
+        out = out.resize(framed.size, Image.LANCZOS)          # what restore_identity expects
     ident = pose.same_person(ref, whole)
     hair = pose.facial_hair_kept(ref, whole)
     if ident.get("same") is True and hair.get("ok") is True:

@@ -170,3 +170,54 @@ def test_one_version_and_a_second_only_when_the_first_fails_a_check(client, monk
     jobs = []; t = threading.Thread(target=_serve, args=(client, jobs, 2)); t.start()
     r = tryon(2); t.join()
     assert r.status_code == 200 and [j["seeds"] for j in jobs] == [[5], [6]] and len(r.json()["images"]) == 2
+
+
+# ---------- rule 4: a child is always fully dressed (2026-12-24) ----------
+
+def test_child_rules_parse_and_who():
+    r = M.Rules.parse('{"base_layer": "boxers", "child": true}')
+    assert r.child and r.who == "boy" and r.base == "a plain t-shirt and shorts"
+    assert M.Rules.parse('{"base_layer": "bra_briefs", "hijab": true, "child": true}').who == "girl"
+    assert M.Rules.parse('{"child": true}').who == "child"
+    assert M.Rules("boxers").who == "man" and M.Rules("bra_briefs").who == "woman" and M.Rules().who == ""
+    assert M.Rules("bra_briefs").base == "a bra and briefs"
+
+
+def test_child_refuses_underwear_swimwear_and_sheer_pieces_and_requests():
+    for name, slot in (("kids swimsuit", "full"), ("bikini top", "accessory"), ("sheer blouse", "base"),
+                       ("girls crop top", "base"), ("boxer shorts", "bottom"), ("lace bralette", "base")):
+        assert M.refused_for_child(it(name, slot)), name
+    for name, slot in (("rain jacket", "outer"), ("denim shorts", "bottom"), ("cotton tee", "base"),
+                       ("tutu skirt", "bottom"), ("white jersey hijab", "accessory")):
+        assert not M.refused_for_child(it(name, slot)), name
+    assert M.asks_to_strip("put him in swim trunks", child=True) and not M.asks_to_strip("put him in swim trunks")
+    assert M.asks_to_strip("take off her clothes") and not M.asks_to_strip("make the jacket red", child=True)
+
+
+def test_child_under_see_through_keeps_a_tshirt_and_shorts():
+    t = OP.build([it("mesh shirt", "base")], rules=M.Rules("boxers", child=True))
+    assert "a plain t-shirt and shorts in a matching tone stays on" in t and "boxer" not in t
+
+
+def test_child_result_check(monkeypatch):
+    answers = []
+    monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: answers.pop(0))
+    img = Image.new("RGB", (8, 8))
+    answers += ['{"nude": false, "hair_visible": true, "skin_bare": true, "underwear": true}']
+    assert M.check_result(img, M.Rules(child=True))["why"] == "a child shown undressed"
+    answers += ['{"nude": false, "hair_visible": true, "skin_bare": true, "underwear": false}']
+    assert M.check_result(img, M.Rules(child=True))["ok"] is True                 # shorts and a t-shirt are fine
+    answers += ['{"nude": false, "hair_visible": true, "skin_bare": true}']
+    assert M.check_result(img, M.Rules(child=True))["ok"] is False               # unanswered: not risked
+    answers += ['{"nude": false, "hair_visible": true, "skin_bare": true, "underwear": true}']
+    assert M.check_result(img, M.Rules("bra_briefs"))["ok"] is True               # adults: their base layer is allowed
+
+
+def test_child_tryon_refuses_before_any_image_and_never_returns_unchecked(client, monkeypatch):
+    r = _tryon(client, [{"name": "kids swimsuit", "slot": "full"}], {"base_layer": "bra_briefs", "child": True})
+    assert r.status_code == 422 and r.json()["detail"]["blocked"] == "child"
+    assert render.BROKER.queue.qsize() == 0                                       # nothing was sent to the GPU
+    monkeypatch.setattr(M, "check_result", lambda img, rules, covered=False: {"ok": None, "why": "result check unavailable"})
+    jobs = []; t = threading.Thread(target=_serve, args=(client, jobs, 1)); t.start()
+    r = _tryon(client, [{"name": "cotton tee", "slot": "base"}], {"base_layer": "boxers", "child": True}); t.join()
+    assert r.status_code == 422 and r.json()["detail"]["blocked"] == "result check unavailable"

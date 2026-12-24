@@ -245,36 +245,38 @@ POSES: dict[str, dict] = {
     # "check" is strict: a suggestion is kept only when MediaPipe sees that pose (not the photo's own pose again),
     # and a pose the photo already shows is not suggested.
     # "woman"/"man": the wording for that profile (base_layer). The neutral wording made women stand like men, with a
-    # man's straight body (2026-12-24); the arm position stays the same so the same check applies.
+    # man's straight body (2026-12-24); the arm position stays the same so the same check applies. Never "knee bent"
+    # or "weight on one leg" alone: it made women kick a leg up; both feet are always flat on the floor.
     "front_relaxed": {"label": "Straight on",
                       "words": "standing straight and facing the camera, both arms hanging straight down beside the body "
                                "with the hands empty and visible (not in pockets, not on the hips)",
-                      "woman": "standing facing the camera in a relaxed model pose, her weight on one leg with the other "
-                               "knee softly bent and the hips gently shifted to one side, shoulders relaxed, both arms hanging "
-                               "loosely beside the body with the hands empty and visible",
+                      "woman": "standing facing the camera in a relaxed catalogue pose, both feet flat on the floor a "
+                               "little apart, the weight resting slightly more on one leg so the hips tilt gently, shoulders "
+                               "relaxed, both arms hanging softly beside the body with the hands empty and visible",
                       "man": "standing tall and facing the camera, feet shoulder-width apart, shoulders squared, both arms "
                              "hanging straight down beside the body with the hands empty and visible",
                       "check": lambda d: d["facing"] == "front" and d["arms"] == "relaxed"},
     "three_quarter": {"label": "Three-quarter turn",
                       "words": "standing with the body turned about 30 degrees to one side, head and face turned to the camera, "
                                "arms relaxed",
-                      "woman": "standing with the body turned about 30 degrees to one side, one foot placed slightly in front "
-                               "of the other, hips gently shifted, head and face turned to the camera, arms relaxed",
+                      "woman": "standing with the body turned about 30 degrees to one side, both feet flat on the floor with "
+                               "one foot a little in front of the other, hips gently shifted, head and face turned to the "
+                               "camera, arms relaxed",
                       "man": "standing with the body turned about 30 degrees to one side, feet planted apart, shoulders "
                              "back, head and face turned to the camera, arms relaxed",
                       "check": lambda d: d["facing"] == "three_quarter" and d["arms"] != "crossed"},
     "hands_in_pockets": {"label": "Hands in pockets",
                          "words": "standing facing the camera with both hands casually in the front trouser pockets",
-                         "woman": "standing facing the camera in a relaxed model pose, her weight on one leg with one hip "
-                                  "gently out and the other knee softly bent, both hands resting lightly at the front pockets "
-                                  "with the thumbs hooked in, elbows soft and close to the waist, shoulders relaxed",
+                         "woman": "standing facing the camera in a relaxed catalogue pose, both feet flat on the floor a "
+                                  "little apart with one hip gently out, both hands resting lightly at the front pockets with "
+                                  "the thumbs hooked in, elbows soft and close to the waist, shoulders relaxed",
                          "man": "standing tall facing the camera, feet shoulder-width apart, both hands casually in the "
                                 "front trouser pockets, shoulders relaxed and squared",
                          "check": lambda d: d["facing"] in ("front", "three_quarter") and d["arms"] == "hands_at_hips"},
     "hands_on_hips": {"label": "Hands on hips", "words": "standing facing the camera with both hands on the hips, "
                                                          "elbows pointing out to the sides",
                       "woman": "standing facing the camera with both hands resting on her waist, elbows out to the sides, "
-                               "her weight on one leg and the hips gently shifted",
+                               "both feet flat on the floor a little apart and the hips gently shifted",
                       "man": "standing tall facing the camera with both hands on the hips, elbows pointing out to the sides, "
                              "feet shoulder-width apart",
                       "check": lambda d: d["facing"] in ("front", "three_quarter") and d["arms"] == "hands_on_hips"},
@@ -287,6 +289,26 @@ POSES: dict[str, dict] = {
                 "check": lambda d: d["facing"] in ("front", "three_quarter") and d["stepping"]},
 }
 DEFAULT_POSES = ("front_relaxed", "three_quarter", "hands_in_pockets", "walking")
+
+# The studio photo (the standard base picture every try-on starts from): one calm catalogue pose per person, both feet
+# flat on the floor and the arms free so every garment shows. Lab-tested on 18 fictional people (2026-12-24).
+STUDIO_POSE = {
+    "man": "standing tall and facing the camera, feet hip-width apart and both flat on the floor, shoulders relaxed and "
+           "squared, arms hanging relaxed at the sides with the hands empty",
+    "woman": "standing facing the camera in a relaxed catalogue pose, both feet flat on the floor a little apart, the "
+             "weight resting slightly more on one leg so the hips tilt gently, shoulders relaxed, arms hanging softly at "
+             "the sides with a slight bend at the elbows and the hands empty",
+    "child": "standing naturally facing the camera, feet a little apart and both flat on the floor, arms relaxed at the "
+             "sides with the hands empty, a friendly relaxed expression",
+    "": "standing straight and facing the camera, both feet flat on the floor a little apart, arms relaxed at the sides "
+        "with the hands empty",
+}
+STUDIO = {"label": "Studio photo",
+          "check": lambda d: d["facing"] in ("front", "three_quarter") and d["arms"] in ("relaxed", "hands_at_hips")}
+
+
+def studio_words(who: str) -> str:
+    return STUDIO_POSE["child" if who in ("boy", "girl", "child") else who if who in STUDIO_POSE else ""]
 
 
 def sex_of(base_layer: str) -> str:
@@ -311,7 +333,7 @@ def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str
     d = detect(generated)
     ident = same_person(original, generated)
     hair = facial_hair_kept(original, generated)
-    pose_ok = bool(d.get("found")) and d.get("full_body", False) and POSES[pose_id]["check"](d)
+    pose_ok = bool(d.get("found")) and d.get("full_body", False) and (STUDIO if pose_id == "studio" else POSES[pose_id])["check"](d)
     return {"pose_ok": pose_ok, "pose": {k: d.get(k) for k in ("facing", "turned", "arms", "full_body", "stepping")},
             "identity": ident, "facial_hair": hair,
             "usable": pose_ok and ident.get("same") is True and hair.get("ok") is True}

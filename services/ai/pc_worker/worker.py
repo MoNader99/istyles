@@ -182,7 +182,8 @@ def render(pipe, job):
     for seed in job["seeds"]:
         torch.cuda.reset_peak_memory_stats()
         t = time.time()
-        img = pipe(image=refs, prompt_embeds=embeds, width=job["width"], height=job["height"],
+        # no reference images = text to image (lab: fictional test people and garments)
+        img = pipe(**({"image": refs} if refs else {}), prompt_embeds=embeds, width=job["width"], height=job["height"],
                    num_inference_steps=job["steps"], guidance_scale=1.0,
                    generator=torch.Generator("cpu").manual_seed(seed)).images[0]
         buf = io.BytesIO()

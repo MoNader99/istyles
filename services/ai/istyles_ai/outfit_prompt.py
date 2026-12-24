@@ -131,7 +131,7 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
     if not cover.get("top"):
         sheer = [it for it in items if modesty.see_through(it)]
         if sheer:     # the base layer is never removed: under see-through fabric it stays on, in a matching tone
-            under = modesty.BASE_LAYERS.get(rules.base_layer) or "plain underwear"
+            under = rules.base
             lines.append(f"- Under the {' and '.join(it.name for it in sheer)}: {under} in a matching tone stays on.")
     colours = [f"the {it.name} is {it.color}" for it in items if it.color]
     listed = ("".join(f"{x}, " for x in layers) + ", ".join(it.name for it in items)

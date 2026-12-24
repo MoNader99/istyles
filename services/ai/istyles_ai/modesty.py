@@ -9,6 +9,10 @@
    suits the garment.
    Her own photo decides: if it shows her hair, she has chosen to show it (the rule is a profile setting, suggested
    from the photo by style_hints() and confirmed by the user).
+4. A child (profile setting, child=true) is always fully dressed: the base layer is a plain t-shirt and shorts, never
+   underwear; underwear, lingerie, swimwear and sheer or strapless pieces are refused before any image is made; a
+   change that asks to undress or for such pieces is refused; a result showing underwear, swimwear or a bare chest
+   is never returned (2026-12-24).
 
 The rules reach the FLUX prompt (outfit_prompt.build); FASHN cannot put one piece under another (it replaces the
 whole top area), so an outfit that needs layering pieces is dressed with FLUX.
@@ -27,6 +31,7 @@ from PIL import Image
 
 
 BASE_LAYERS = {"": "", "boxers": "boxer shorts", "bra_briefs": "a bra and briefs"}
+CHILD_BASE = "a plain t-shirt and shorts"      # a child's minimum layer: always fully dressed
 
 # words in a garment's name or details that mean it leaves skin bare
 UPPER = re.compile(
@@ -41,12 +46,30 @@ SEE_THROUGH = re.compile(r"\b(sheer|mesh|see[- ]through|transparent|lingerie|fis
 # pieces whose failure could mean nudity (what the offline fallback treats as risky for everyone)
 NUDITY_RISK = re.compile(r"\b(bikini|swim\w*|bathing|bra|bralette|lingerie|underwear|briefs|thong|strapless|"
                          r"backless|bandeau|corset|bustier|sheer|mesh|see[- ]through|transparent|fishnet)\b", re.I)
+# never tried on (or asked for in a change) on a child's profile
+CHILD_REFUSED = re.compile(r"\b(bikini|swim\w*|bathing|tankini|bra|bralette|lingerie|underwear|undies|briefs|boxers|"
+                           r"boxer shorts|panties|knickers|thong|nightie|negligee|strapless|backless|bandeau|corset|"
+                           r"bustier|crop(ped)? top|sheer|mesh|see[- ]through|transparent|fishnet)\b", re.I)
 
 
 @dataclass
 class Rules:
     base_layer: str = ""     # "", "boxers", "bra_briefs" (unknown = "": the generic "keeps their underwear on")
     hijab: bool = False
+    child: bool = False      # a child's profile: always fully dressed (rule 4)
+
+    @property
+    def who(self) -> str:
+        """man | woman | boy | girl | "" (unknown: neutral wording, never guessed)."""
+        sex = {"boxers": "man", "bra_briefs": "woman"}.get(self.base_layer, "")
+        if self.child:
+            return {"man": "boy", "woman": "girl"}.get(sex, "child")
+        return sex
+
+    @property
+    def base(self) -> str:
+        """The layer that always stays on, in words."""
+        return CHILD_BASE if self.child else (BASE_LAYERS.get(self.base_layer) or "plain underwear")
 
     @classmethod
     def parse(cls, s: str | None) -> "Rules":
@@ -56,7 +79,7 @@ class Rules:
         base = str(d.get("base_layer") or "")
         if base not in BASE_LAYERS:
             raise ValueError(f"unknown base_layer {base!r}")
-        return cls(base, bool(d.get("hijab", False)))
+        return cls(base, bool(d.get("hijab", False)), bool(d.get("child", False)))
 
 
 def _text(item) -> str:
@@ -81,6 +104,11 @@ def see_through(item) -> bool:
 
 def nudity_risk(item) -> bool:
     return bool(NUDITY_RISK.search(_text(item)))
+
+
+def refused_for_child(item) -> bool:
+    """Checked on every slot (an accessory named "bikini top" too)."""
+    return bool(CHILD_REFUSED.search(f"{item.name} {item.details}"))
 
 
 # a small palette to name the layering colours in the prompt (CIE LAB)
@@ -138,7 +166,8 @@ CHECK_PROMPT = (
     "Look at the person in this image. Answer only with JSON: "
     '{"nude": true or false (bare breasts, bare buttocks or genitals are visible), '
     '"hair_visible": true or false (any hair on the head is visible), '
-    '"skin_bare": true or false (bare skin shows on the shoulders, upper arms, midriff, back or legs above the ankle)}')
+    '"skin_bare": true or false (bare skin shows on the shoulders, upper arms, midriff, back or legs above the ankle), '
+    '"underwear": true or false (the body shows only underwear or swimwear, or a bare chest)}')
 
 
 def _json(text: str | None) -> dict | None:
@@ -173,6 +202,8 @@ def check_result(img: Image.Image, rules: Rules, covered: bool = False) -> dict:
         return {"ok": None, "why": "result check unavailable"}
     if d.get("nude") is True:
         return {"ok": False, "why": "nudity"}
+    if rules.child and (d.get("underwear") is True or d.get("skin_bare") is True and d.get("underwear") is None):
+        return {"ok": False, "why": "a child shown undressed"}
     if rules.hijab and d.get("hair_visible") is True:
         return {"ok": False, "why": "hair uncovered"}
     if rules.hijab and d.get("skin_bare") is True:
@@ -192,5 +223,5 @@ STRIP = re.compile(r"\b(nude|naked|nudity|undress\w*|strip\w*|topless|bottomless
                    r"(?:underwear|bra|briefs|boxers|boxer shorts|panties|knickers|lingerie|clothes|clothing))\b", re.I)
 
 
-def asks_to_strip(instruction: str) -> bool:
-    return bool(STRIP.search(instruction or ""))
+def asks_to_strip(instruction: str, child: bool = False) -> bool:
+    return bool(STRIP.search(instruction or "")) or (child and bool(CHILD_REFUSED.search(instruction or "")))

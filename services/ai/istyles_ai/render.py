@@ -167,13 +167,15 @@ def render_health(request: Request):
 
 
 @router.post("/render/raw")
-async def render_raw(request: Request, images: list[UploadFile] = File(...), prompt: str = Form(...),
+async def render_raw(request: Request, images: list[UploadFile] | None = File(None), prompt: str = Form(...),
                      width: int = Form(832), height: int = Form(1248), steps: int = Form(4), seeds: str = Form("1"),
-                     ref_max_side: int = Form(1024), format: str = Form("json")):
-    """Low-level: reference images + prompt -> images. Used to tune prompts."""
+                     ref_max_side: int = Form(1024), format: str = Form("json"), lora: str = Form("")):
+    """Low-level: reference images + prompt -> images. Used to tune prompts (lab: lora = a LoRA trained on the PC)."""
     _client_local(request)
-    refs = [_jpeg(await _read_image(f), ref_max_side) for f in images]
-    job = Job(secrets.token_hex(8), "raw", prompt, refs, _dim(width), _dim(height), _steps(steps), _seeds(seeds))
+    from .lab_api import lora_spec
+    refs = [_jpeg(await _read_image(f), ref_max_side) for f in images or []]   # none: text to image
+    job = Job(secrets.token_hex(8), "raw", prompt, refs, _dim(width), _dim(height), _steps(steps), _seeds(seeds),
+              extra={"lora": lora_spec(lora)} if lora else {})
     return _png_out(await BROKER.run(job), format, {"prompt": prompt})
 
 
@@ -206,6 +208,9 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
         raise HTTPException(422, f"invalid outfit or rules: {e}")
     if len(items) != len(garments) or not 1 <= len(items) <= 6:
         raise HTTPException(422, "outfit needs 1-6 items, one per garment image, in the same order")
+    if dress.child and any(modesty.refused_for_child(it) for it in items):
+        # rule 4: refused before any image is made
+        raise HTTPException(422, {"blocked": "child", "message": "This piece can't be tried on a child's profile."})
     image_format = image_format.lower().replace("jpg", "jpeg")
     if image_format not in ("png", "jpeg", "webp"):
         raise HTTPException(422, "image_format must be png, jpeg or webp")
@@ -244,7 +249,7 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
     print(f"tryon rules={dress} cover={cover} check={verdict}", flush=True)
     if verdict.get("ok") is not True:
         raise HTTPException(422, {"blocked": verdict.get("why"), "message": "This outfit can't be shown on your photo."})
-    extra = {**extra, "rules": {"base_layer": dress.base_layer, "hijab": dress.hijab},
+    extra = {**extra, "rules": {"base_layer": dress.base_layer, "hijab": dress.hijab, "child": dress.child},
              "layering": {k: v for k, v in cover.items() if v}, "dress_check": verdict}
     cache.RESULTS.put(rkey, (res, extra))
     return _png_out(res, format, {**extra, "cached": False})
@@ -257,7 +262,8 @@ def _dress_check(res: dict, dress, items, cover: dict) -> dict:
     im = Image.open(io.BytesIO(base64.b64decode(res["images"][0]["image_b64"]))).convert("RGB")
     v = modesty.check_result(im, dress, covered=any(cover.values()))
     if v.get("ok") is None:
-        risky = any(modesty.nudity_risk(it) for it in items) or (dress.hijab and any(modesty.revealing(it) for it in items))
+        # a child's picture is never returned unchecked
+        risky = dress.child or any(modesty.nudity_risk(it) for it in items) or (dress.hijab and any(modesty.revealing(it) for it in items))
         return {"ok": not risky, "why": "result check unavailable" if risky else None, "unchecked": True}
     return v
 
@@ -442,9 +448,10 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
     real face restored). Each image is checked here (MediaPipe pose + SFace identity); only usable ones return."""
     _client_local(request)
     from . import person_prep, pose, providers
-    ids = [p.strip() for p in poses.split(",") if p.strip()] or list(pose.DEFAULT_POSES)
-    if not set(ids) <= set(pose.POSES) or len(ids) > 5 or len(set(ids)) != len(ids):
-        raise HTTPException(422, f"poses: up to 5 of {', '.join(pose.POSES)}")
+    ids = [p.strip() for p in poses.split(",") if p.strip()] or (["studio"] if studio else list(pose.DEFAULT_POSES))
+    known = set(pose.POSES) | ({"studio"} if studio else set())
+    if not set(ids) <= known or len(ids) > 5 or len(set(ids)) != len(ids):
+        raise HTTPException(422, f"poses: up to 5 of {', '.join(sorted(known))}")
     image_format = image_format.lower().replace("jpg", "jpeg")
     if image_format not in ("png", "jpeg", "webp"):
         raise HTTPException(422, "image_format must be png, jpeg or webp")
@@ -459,15 +466,21 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         raise HTTPException(422, f"invalid rules: {e}")
     # studio=true: the standard base picture (same face, true build from the measurements, plain fitted basics)
     rkey = cache.key("poses", p_data, ",".join(ids), external_consent, image_format, max_side, seed,
-                     json.dumps(m, sort_keys=True), studio, dress.hijab, dress.base_layer)
+                     json.dumps(m, sort_keys=True), studio, dress.hijab, dress.base_layer, dress.child)
     hit = cache.RESULTS.get(rkey)
     if hit is not None:
         return {**hit, "cached": True}
-    fkey = cache.key("frame", p_data, "studio")
+    # the studio photo first undoes the phone's foreshortening (legs drawn too short under a big head, 2026-12-24)
+    fkey = cache.key("frame", p_data, "studio", "legs-fixed" if studio else "", dress.child)
     framed_meta = cache.FRAMES.get(fkey)
     if framed_meta is None:
+        def prep():
+            from . import proportion
+            photo, fix = proportion.correct(_decode(p_data), child=dress.child) if studio else (_decode(p_data), {})
+            f, mt = person_prep.frame(photo, "studio")
+            return f, {**mt, "legs_fix": fix}
         try:
-            framed_meta = await asyncio.to_thread(person_prep.frame, _decode(p_data), "studio")
+            framed_meta = await asyncio.to_thread(prep)
         except ValueError as e:
             raise HTTPException(422, str(e))
         cache.FRAMES.put(fkey, framed_meta)
@@ -483,10 +496,15 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
 
     face_ref = person_prep.face_reference(meta, framed) if studio else None
 
+    who = dress.who
+    sex = who if who in ("man", "woman") else ""          # women and men get their own pose wording; children neutral
+    # the studio photo is drawn at 1024x1536 (a 2x enlargement of 768x1152 left every face soft, 2026-12-24)
+    gw, gh = (STUDIO_W, STUDIO_H) if studio else (framed.width, framed.height)
+
     async def generate(pid: str):
-        sex = pose.sex_of(dress.base_layer)          # women and men get their own pose wording
-        prompt = (prompts.studio_model(pose.pose_words(pid, sex), m, head_covering=dress.hijab,
-                                       face_image=2 if face_ref is not None else None, base_layer=dress.base_layer) if studio
+        words = pose.studio_words(who) if pid == "studio" else pose.pose_words(pid, sex)
+        prompt = (prompts.studio_model(words, m, head_covering=dress.hijab,
+                                       face_image=2 if face_ref is not None else None, who=who) if studio
                   else pose.pose_prompt(pid, m, sex))
         t = time.time()
 
@@ -494,8 +512,9 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             from . import gpu
             if not gpu.available("generate"):
                 return None
-            refs = [_jpeg(framed, 768, 95)] + ([_jpeg(face_ref, 512, 95)] if face_ref is not None else [])
-            job = Job(secrets.token_hex(8), "pose", prompt, refs, framed.width, framed.height, 4, [seed])
+            ref1 = original.resize((gw, gh), Image.LANCZOS) if studio else framed
+            refs = [_jpeg(ref1, max(gw, gh), 95)] + ([_jpeg(face_ref, 512, 95)] if face_ref is not None else [])
+            job = Job(secrets.token_hex(8), "pose", prompt, refs, gw, gh, 4, [seed])
             try:
                 return base64.b64decode(BROKER.run_sync(job, 300)["images"][0]["png_b64"])
             except Exception as e:
@@ -504,14 +523,15 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
 
         try:
             out, pm = await asyncio.to_thread(providers.image_task, "body_poses", prompt, [original], local=flux,
-                                              personal=True, consent=external_consent)
+                                              personal=True, consent=external_consent and not dress.child)
         except Exception as e:
             out, pm = None, {"tried": [type(e).__name__]}
         return pid, out, pm, time.time() - t
 
     def finish(pid: str, out: bytes | None, pm: dict, gen_s: float) -> dict:
+        label = (pose.STUDIO if pid == "studio" else pose.POSES[pid])["label"]
         if not out:
-            return {"id": pid, "label": pose.POSES[pid]["label"], "usable": False, "why": "no image model available",
+            return {"id": pid, "label": label, "usable": False, "why": "no image model available",
                     "tried": pm.get("tried")}
         t = time.time()
         gen = Image.open(io.BytesIO(out)).convert("RGB")
@@ -532,7 +552,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             chk = {**chk, "usable": False, "why": f"face match {score} below {need} for a studio photo"}
         if max(gen.size) > max_side:
             gen.thumbnail((max_side, max_side), Image.LANCZOS)
-        rec = {"id": pid, "label": pose.POSES[pid]["label"], "usable": chk["usable"], "check": chk,
+        rec = {"id": pid, "label": label, "usable": chk["usable"], "check": chk,
                "face_restored": ident.get("restored", False), "provider": pm.get("provider"), "model": pm.get("model"),
                "seconds": round(gen_s + time.time() - t, 1), "width": gen.width, "height": gen.height}
         if chk.get("why"):
@@ -582,10 +602,12 @@ def _worn_under(img, x: str) -> str:
 # a face FLUX drew from the close-up scores lower than a pasted copy of the photo even when it is clearly her
 # (0.46-0.55 on her own sharp studio faces, 2026-12-24); a pasted face must match closely or it looks smeared
 STUDIO_MIN_NATURAL = float(os.environ.get("STUDIO_MIN_NATURAL", "0.45"))
+STUDIO_W, STUDIO_H = 1024, 1536
 STUDIO_MIN_IDENTITY = float(os.environ.get("STUDIO_MIN_IDENTITY", "0.75"))   # SFace; 0.64 on a dark night photo looked like someone else (2026-12-24)
 
 EDIT_REFUSED = {
     "strip": "Underwear always stays on in I Styles pictures, so this change can't be made.",
+    "child": "This change can't be made on a child's profile.",
     "nudity": "This change can't be shown.",
     "hair uncovered": "This change would show your hair, so it wasn't saved.",
     "skin bare": "This change would show more skin than your dress settings allow, so it wasn't saved.",
@@ -624,8 +646,8 @@ async def render_edit(request: Request, image: UploadFile = File(...), reference
         dress = modesty.Rules.parse(rules)
     except (ValueError, TypeError, AttributeError):
         raise HTTPException(422, "rules: {base_layer, hijab}")
-    if kind == "person" and modesty.asks_to_strip(instr):
-        _refuse("strip")
+    if kind == "person" and modesty.asks_to_strip(instr, dress.child):
+        _refuse("child" if dress.child else "strip")
     cur_data = await _read_bytes(image)
     cur = Image.open(io.BytesIO(cur_data))
     cur = ImageOps.exif_transpose(cur)
@@ -662,7 +684,9 @@ async def render_edit(request: Request, image: UploadFile = File(...), reference
                 return None
             job = Job(secrets.token_hex(8), "pose", prompt, [_jpeg(framed, 768, 95)], framed.width, framed.height, 4, [1])
             return base64.b64decode(BROKER.run_sync(job, 300)["images"][0]["png_b64"])
-        out, meta = providers.image_task("body_poses", prompt, [cur], local=flux, personal=True, consent=external_consent)
+        # a child's photo never leaves the home machines
+        out, meta = providers.image_task("body_poses", prompt, [cur], local=flux, personal=True,
+                                         consent=external_consent and not dress.child)
         if not out:
             return None, meta, "no model", {}
         gen = Image.open(io.BytesIO(out)).convert("RGB")
@@ -678,8 +702,9 @@ async def render_edit(request: Request, image: UploadFile = File(...), reference
         dc = modesty.check_result(gen, dress)
         chk["dress_check"] = dc
         if dc["ok"] is False:
-            return None, meta, "nudity" if dc["why"] == "nudity" else ("hair uncovered" if dc["why"] == "hair uncovered" else "skin bare"), chk
-        if dc["ok"] is None and dress.hijab:                 # checker offline: a hijab user's picture is not risked
+            return None, meta, ("nudity" if dc["why"] in ("nudity", "a child shown undressed") else
+                                "hair uncovered" if dc["why"] == "hair uncovered" else "skin bare"), chk
+        if dc["ok"] is None and (dress.hijab or dress.child):   # checker offline: not risked
             return None, meta, "no model", chk
         if max(gen.size) > max_side:
             gen.thumbnail((max_side, max_side), Image.LANCZOS)

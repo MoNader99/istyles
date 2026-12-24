@@ -18,6 +18,8 @@ from . import garment, models, render, tryon
 MAX_BYTES = 15 * 1024 * 1024
 app = FastAPI(title="I Styles local AI", version="0.1.0")
 app.include_router(render.router)
+from . import lab_api  # noqa: E402  (lab: LoRA training on the PC, this machine only)
+app.include_router(lab_api.router)
 _sem = asyncio.Semaphore(int(os.environ.get("AI_CONCURRENCY", "1")))  # one heavy job at a time on the Mac
 
 

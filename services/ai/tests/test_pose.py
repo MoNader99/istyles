@@ -160,5 +160,7 @@ def test_women_and_men_get_their_own_poses_and_unknown_stays_neutral():
         assert n == P.POSES[pid]["words"]
         for t in (w, m, P.pose_prompt(pid, sex="woman"), P.pose_prompt(pid, sex="man")):
             assert not any(x in t.lower() for x in ("beard", "moustache", "mustache", "facial hair", "stubble"))
-    assert "hips gently shifted" in P.pose_words("front_relaxed", "woman")
+    assert "hips tilt gently" in P.pose_words("front_relaxed", "woman")
+    for pid in P.POSES:       # a bent knee made women kick a leg up (2026-12-24): feet stay on the floor
+        assert "knee" not in P.pose_words(pid, "woman") and (pid == "walking" or "feet flat" in P.pose_words(pid, "woman"))
     assert "shoulder-width" in P.pose_words("front_relaxed", "man")
