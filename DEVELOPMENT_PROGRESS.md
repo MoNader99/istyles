@@ -141,3 +141,11 @@
   FASHN is a per-garment inpainter: no shoes, no silhouette or pose change. Decision pending with the founder:
   FLUX whole-outfit re-render (free) or Nano Banana try-on (paid, consent) for outfits FASHN can't do.
 - Tests: AI 107 passed, 1 skipped; API unit 19, e2e 45, tsc clean.
+
+## 2026-12-24: real build, studio base, try-on result changes, ~35 s try-on (ce4519b, e860e30)
+- Saved measurements (`/v1/me/measurements`) now shape the body in every person prompt (try-on, studio, poses, changes) via `prompts.body()`: a BMI build word plus the numbers. Local GPU only. Without measurements, the prompt reads the body from the face, neck, wrists and ankles, not from loose fabric.
+- Studio photo = the standard base: same face, real build, plain fitted white tee + grey trousers (long sleeves + head covering for hijab), eyes clear; one request; face match >= 0.75 (`STUDIO_MIN_IDENTITY`). `STUDIO_MODEL_ON_UPLOAD=on`. Limit: when the upload hides the eyes (sunglasses) the restored face keeps them, so ask for a photo without sunglasses.
+- `/v1/changes/tryon/:resultId`: a change to a try-on result is added to the same try-on (`TryOnResult.editOfId`, `instruction`; migration 20261224030000); the original stays; counted per try-on.
+- Try-on: `RENDER_SEEDS=1` + `retry=true`. Measured live: 37.6 s end to end (8 earlier runs: seed 1 always passed every check).
+- Poses: an offline PC worker returns 503 (refunded, retryable), never "pose not possible". Job claim/reaper SQL in UTC.
+- After a Mac restart, start: `scripts/db.sh start`, `scripts/ai.sh start`, the API, and the PC gateway (`/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 services/ai/pc_worker/lan_gateway.py`).
