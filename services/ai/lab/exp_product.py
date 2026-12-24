@@ -51,6 +51,11 @@ def run(name: str, ids: list[str]):
     for iid, slot, nm, _ in ITEMS:
         if ids and iid not in ids:
             continue
+        done = os.path.join(d, f"{iid}.png")
+        if os.path.exists(done):            # resume a run cut short (an offline PC worker)
+            sheet += [(Image.open(os.path.join(lab.ROOT, "items", f"SCENARIO-ITEM-{iid}.png")).convert("RGB"), f"{iid} photo"),
+                      (Image.open(done).convert("RGB"), iid)]
+            continue
         data = open(os.path.join(lab.ROOT, "items", f"SCENARIO-ITEM-{iid}.png"), "rb").read()
         img = garment_ai.prepare(garment.load(data))
         mask, _ = garment_ai.item_mask(img)

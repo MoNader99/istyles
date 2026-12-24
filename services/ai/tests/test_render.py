@@ -399,6 +399,9 @@ def test_stylist_reasons_round_trip_and_offline(client, monkeypatch):
                     {"text": '{"1": "The burgundy jacket adds a warm layer and a rich colour on a cool cloudy day."}'}))
                 return
 
+    # the fake worker polls once first, so the service knows its loop before the question is asked (a race: the
+    # question sometimes came first and was answered "offline")
+    assert client.get("/worker/next?wait=0", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 204
     t = threading.Thread(target=worker); t.start()
     r = client.post("/stylist/reasons", json=body); t.join()
     assert r.json()["reasons"] == {"look-1": "The burgundy jacket adds a warm layer and a rich colour on a cool cloudy day."}
