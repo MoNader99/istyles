@@ -57,8 +57,13 @@ def test_suggestion_needs_pose_and_same_person(monkeypatch):
     monkeypatch.setattr(P, "detect", lambda img: {"found": True, **P.describe(body(), W, H)})
     monkeypatch.setattr(P, "same_person", lambda a, b: {"score": 0.8, "same": True})
     monkeypatch.setattr(P, "facial_hair_kept", lambda a, b: {"ok": True, "change": 0.0})
+    monkeypatch.setattr(P, "legs_seen", lambda img, mask=None: 2)
     img = Image.new("RGB", (W, H))
     assert P.check_suggestion(img, img, "front_relaxed")["usable"] is True
+    monkeypatch.setattr(P, "legs_seen", lambda img, mask=None: 3)
+    r = P.check_suggestion(img, img, "front_relaxed")
+    assert r["usable"] is False and r["why"] == "an extra leg was drawn"             # a third leg is never shown
+    monkeypatch.setattr(P, "legs_seen", lambda img, mask=None: 2)
     assert P.check_suggestion(img, img, "hands_on_hips")["usable"] is False          # asked pose not shown
     monkeypatch.setattr(P, "same_person", lambda a, b: {"score": 0.1, "same": False})
     assert P.check_suggestion(img, img, "front_relaxed")["usable"] is False          # someone else's face
@@ -164,3 +169,21 @@ def test_women_and_men_get_their_own_poses_and_unknown_stays_neutral():
     for pid in P.POSES:       # a bent knee made women kick a leg up (2026-12-24): feet stay on the floor
         assert "knee" not in P.pose_words(pid, "woman") and (pid == "walking" or "feet flat" in P.pose_words(pid, "woman"))
     assert "shoulder-width" in P.pose_words("front_relaxed", "man")
+
+
+def _figure(legs: int, w=400, h=1000):
+    import numpy as np
+    m = np.zeros((h, w), np.uint8)
+    m[40:560, 140:260] = 255                                   # head and body
+    xs = np.linspace(150, 250, legs) if legs > 1 else [200]
+    for x in xs:
+        m[560:980, int(x) - 12:int(x) + 12] = 255              # legs down to the soles
+    return m
+
+
+def test_legs_seen_counts_the_legs_of_the_silhouette():
+    img = Image.new("RGB", (400, 1000))
+    assert P.legs_seen(img, _figure(2)) == 2
+    assert P.legs_seen(img, _figure(3)) == 3                   # the extra leg of 2026-12-24
+    assert P.legs_seen(img, _figure(1)) == 1                   # feet together or a long dress: not an error
+    assert P.legs_seen(img, np.zeros((1000, 400), np.uint8)) is None

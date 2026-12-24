@@ -32,6 +32,21 @@ SUBJECTS = [
                           "and neck, an oversized long grey cardigan over a long-sleeved top, loose black trousers and sneakers"),
     ("H3", "woman", True, "a 21-year-old woman wearing a dusty-pink hijab that covers all of her hair and neck, an oversized "
                           "white hoodie, baggy wide-leg jeans and white sneakers"),
+    # more body types (2026-12-24: one figure per sex gave everyone the same body)
+    ("M5", "man", False, "a 39-year-old short stocky man with a shaved head and a full black beard, plus-size build with a "
+                         "big round belly, wearing an oversized black t-shirt, loose grey sweatpants and slides"),
+    ("M6", "man", False, "a 63-year-old thin elderly man with short white hair, wearing a loose beige cardigan over a "
+                         "checked shirt, loose brown trousers and loafers"),
+    ("W5", "woman", False, "a 34-year-old plus-size woman with curly red hair, a full round figure, wearing an oversized "
+                           "black t-shirt dress over black leggings and sneakers"),
+    ("W6", "woman", False, "a 29-year-old very tall slim woman with a straight boyish figure and a short blonde pixie cut, "
+                           "wearing a baggy white shirt, loose khaki trousers and loafers"),
+    ("H4", "woman", True, "a 45-year-old plus-size woman with a full round figure wearing a maroon hijab that covers all of "
+                          "her hair and neck, a loose long black abaya and sneakers"),
+    ("B4", "boy", False, "a 9-year-old overweight boy with a big round tummy, chubby arms and full round cheeks, short black hair, "
+                         "wearing a blue t-shirt stretched over his tummy, grey sweatpants and sneakers"),
+    ("G3", "girl", False, "a 10-year-old overweight girl with a round tummy, chubby arms and full round cheeks, a brown ponytail, "
+                          "wearing a purple sweatshirt, jeans and sneakers"),
     ("B1", "boy", False, "a 7-year-old boy with short brown hair, wearing a red hoodie, blue jeans and sneakers"),
     ("B2", "boy", False, "an 11-year-old boy with short black curly hair, wearing a baggy green football jersey, black "
                          "track pants and sneakers"),
@@ -46,6 +61,14 @@ SUBJECTS = [
     ("K2", "girl", True, "a 13-year-old girl wearing a black hijab that covers all of her hair and neck, a long loose beige "
                          "tunic, wide black trousers and sneakers"),
 ]
+
+# the build each person really has (from their description): the truth a studio photo must keep
+BUILD = {"M1": "average", "M2": "plus-size", "M3": "slim", "M4": "athletic", "M5": "plus-size", "M6": "slim",
+         "W1": "slim", "W2": "curvy", "W3": "slim", "W4": "athletic", "W5": "plus-size", "W6": "slim",
+         "H1": "slim", "H2": "curvy", "H3": "average", "H4": "plus-size",
+         "B1": "average", "B2": "average", "B3": "slim", "B4": "plus-size",
+         "G1": "average", "G2": "average", "G3": "plus-size", "K1": "average", "K2": "average"}
+RANK = {"slim": 1, "average": 2, "athletic": 2.5, "curvy": 3, "plus-size": 4}
 
 SCENES = {
     "A": "standing in a living room, full-length photo from head to feet, taken with a phone at chest height, "

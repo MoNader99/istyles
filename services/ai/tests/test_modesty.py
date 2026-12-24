@@ -172,6 +172,14 @@ def test_one_version_and_a_second_only_when_the_first_fails_a_check(client, monk
     jobs = []; t = threading.Thread(target=_serve, args=(client, jobs, 2)); t.start()
     r = tryon(2); t.join()
     assert r.status_code == 200 and [j["seeds"] for j in jobs] == [[5], [6]] and len(r.json()["images"]) == 2
+    # an extra leg in both versions: one more version is made, and a version with two legs is shown first
+    from istyles_ai import pose
+    legs = iter([3, 3, 2])
+    monkeypatch.setattr(pose, "legs_seen", lambda img, mask=None: next(legs))
+    jobs = []; t = threading.Thread(target=_serve, args=(client, jobs, 3)); t.start()
+    r = tryon(3); t.join()
+    assert r.status_code == 200 and [j["seeds"] for j in jobs] == [[5], [6], [7]]
+    assert [im.get("legs") for im in r.json()["images"]][0] == 2
 
 
 # ---------- rule 4: a child is always fully dressed (2026-12-24) ----------

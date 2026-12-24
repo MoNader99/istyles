@@ -297,6 +297,14 @@ async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds,
         more = (await BROKER.run(job2))["images"]
         more = await asyncio.to_thread(_finish, framed, meta, more, items, g_imgs, image_format, max_side)
         res["images"] = _rank(res["images"] + more)
+    if retry and not _legs_ok(res["images"][0]):
+        # a third leg is never shown: one more version (each seed draws it in ~5% of pictures, 2026-12-24)
+        seed = max(job.seeds) + 2
+        print(f"tryon {job.id}: an extra leg in every version, trying seed {seed}", flush=True)
+        job3 = Job(secrets.token_hex(8), "tryon", prompt, refs, framed.width, framed.height, _steps(steps), [seed])
+        more = await asyncio.to_thread(_finish, framed, meta, (await BROKER.run(job3))["images"], items, g_imgs,
+                                       image_format, max_side)
+        res["images"] = _rank(res["images"] + more)
     print(f"tryon {job.id} total {time.time() - t0:.1f}s", flush=True)
     print(f"tryon {job.id} ranked=" + str([{"seed": im.get("seed"), "face": "natural" if (im.get("identity") or {}).get("natural") else
           "pasted" if (im.get("identity") or {}).get("restored") else "none",
@@ -307,7 +315,7 @@ async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds,
 
 def _finish(framed, meta, images, items, g_imgs, image_format="png", max_side=0):
     """Restore the real face, then rank by garment colour fidelity (best first)."""
-    from . import outfit_score, person_prep
+    from . import outfit_score, person_prep, pose
     slots = outfit_score.scorable_slots(items)
     if not meta.get("feet_visible", True):
         slots = [None if s == "shoes" else s for s in slots]
@@ -322,6 +330,7 @@ def _finish(framed, meta, images, items, g_imgs, image_format="png", max_side=0)
     for it in images:   # every listed piece really there, chest covered (local vision model; None when offline)
         im = Image.open(io.BytesIO(base64.b64decode(it["image_b64"]))).convert("RGB")
         it["outfit_check"] = outfit_check.check(im, items)
+        it["legs"] = pose.legs_seen(im) if meta.get("feet_visible", True) else None
     return _rank(images)
 
 
@@ -334,15 +343,19 @@ def _face_ok(it) -> bool:
     return bool((it.get("identity") or {}).get("restored") or (it.get("identity") or {}).get("natural"))
 
 
+def _legs_ok(it) -> bool:
+    return not (it.get("legs") or 0) >= 3
+
+
 def _good(it) -> bool:
-    """Every listed piece there, chest covered, and a verified face."""
-    return _complete(it) == (0, 0) and _face_ok(it)
+    """Every listed piece there, chest covered, a verified face and no extra leg."""
+    return _complete(it) == (0, 0) and _face_ok(it) and _legs_ok(it)
 
 
 def _rank(images: list) -> list:
     # the whole outfit first, then a verified generated face, then the photo's face pasted back (glasses lost last)
     images = sorted(images, key=lambda it: (
-        _complete(it), 0 if (it.get("identity") or {}).get("natural") else 1 if (it.get("identity") or {}).get("restored") else 2,
+        not _legs_ok(it), _complete(it), 0 if (it.get("identity") or {}).get("natural") else 1 if (it.get("identity") or {}).get("restored") else 2,
         bool((it.get("identity") or {}).get("glasses_lost")),
         it["check"]["colour_delta_e"] is None, it["check"]["colour_delta_e"] or 0))
     ok = [it for it in images if _face_ok(it)]
@@ -464,19 +477,33 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         dress = modesty.Rules.parse(rules)
     except (ValueError, TypeError, KeyError) as e:
         raise HTTPException(422, f"invalid rules: {e}")
-    # studio=true: the standard base picture (same face, true build from the measurements, plain fitted basics)
+    # studio=true: the standard base picture (same face, the person's own build, plain fitted basics). The build is
+    # read from their own photo by the local vision model (one fixed figure per sex gave everyone the same body)
+    build = {}
+    from . import physique
+    if studio:
+        def read_build():
+            f0, m0 = person_prep.frame(_decode(p_data), "studio")      # the person, unstretched (a stretch slims)
+            return physique.read(m0["hires"] if m0.get("hires") is not None else f0)
+        try:
+            build = await asyncio.to_thread(read_build)
+        except ValueError:
+            build = {}                                               # no person found: prep() below says so
+    heavy = physique.heavy(build, m, dress.who)
     rkey = cache.key("poses", p_data, ",".join(ids), external_consent, image_format, max_side, seed,
-                     json.dumps(m, sort_keys=True), studio, dress.hijab, dress.base_layer, dress.child)
+                     json.dumps(m, sort_keys=True), studio, dress.hijab, dress.base_layer, dress.child,
+                     json.dumps(build, sort_keys=True))
     hit = cache.RESULTS.get(rkey)
     if hit is not None:
         return {**hit, "cached": True}
     # the studio photo first undoes the phone's foreshortening (legs drawn too short under a big head, 2026-12-24)
-    fkey = cache.key("frame", p_data, "studio", "legs-fixed" if studio else "", dress.child)
+    stretch = studio and not heavy           # stretching the legs made heavy legs look thin (2026-12-24)
+    fkey = cache.key("frame", p_data, "studio", "legs-fixed" if stretch else "", dress.child)
     framed_meta = cache.FRAMES.get(fkey)
     if framed_meta is None:
         def prep():
             from . import proportion
-            photo, fix = proportion.correct(_decode(p_data), child=dress.child) if studio else (_decode(p_data), {})
+            photo, fix = proportion.correct(_decode(p_data), child=dress.child) if stretch else (_decode(p_data), {})
             f, mt = person_prep.frame(photo, "studio")
             return f, {**mt, "legs_fix": fix}
         try:
@@ -504,7 +531,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
     async def generate(pid: str):
         words = pose.studio_words(who) if pid == "studio" else pose.pose_words(pid, sex)
         prompt = (prompts.studio_model(words, m, head_covering=dress.hijab,
-                                       face_image=2 if face_ref is not None else None, who=who) if studio
+                                       face_image=2 if face_ref is not None else None, who=who, build=build) if studio
                   else pose.pose_prompt(pid, m, sex))
         t = time.time()
 

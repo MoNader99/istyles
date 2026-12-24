@@ -62,12 +62,13 @@ def test_studio_figure_follows_the_profile():
     w = prompts.studio_model("standing", {"heightCm": 165, "weightKg": 60}, face_image=2, who="woman")
     # the subject says woman first and the figure sits in the body sentence (a late "feminine figure" still gave a man's torso)
     assert w.startswith("Image 1 shows a woman. Show this exact same woman") and "Dress her" in w
-    assert "clearly defined waist" in w and "women's skinny jeans" in w and "long legs" in w and "85 mm" in w
+    # her own build (measurements: BMI 22), not one figure for every woman
+    assert "her own natural feminine figure" in w and "women's skinny jeans" in w and "long legs" in w and "85 mm" in w
     # no body-type stereotype: the person's own shoulders are kept
     assert "shoulders narrower than the hips" not in w
     assert "Image 2 is a close-up" in w and "men's" not in w.replace("women's", "")
     m = prompts.studio_model("standing", None, who="man")
-    assert m.startswith("Image 1 shows a man.") and "shoulders broader than the hips" in m and "men's" in m and "women" not in m
+    assert m.startswith("Image 1 shows a man.") and "a man's body" in m and "men's" in m and "women" not in m
     h = prompts.studio_model("standing", None, head_covering=True, who="woman")
     assert "over all of the hair and the neck" in h and "long-sleeve top to the wrists" in h and "hairstyle" not in h
     for kid in ("boy", "girl"):

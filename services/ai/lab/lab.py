@@ -65,6 +65,11 @@ def gen(prompt: str, refs: list[Image.Image] = (), w: int = 768, h: int = 1152, 
 
 # ---------- measurements ----------
 
+def describe(im: Image.Image, prompt: str, max_tokens: int = 120) -> str | None:
+    body, _ = post("/lab/describe", {"prompt": prompt, "max_tokens": str(max_tokens)}, [("image", "i.jpg", png(im))], 300)
+    return json.loads(body).get("text")
+
+
 def face_box(im: Image.Image):
     from istyles_ai import person_prep
     faces = person_prep.detect_faces(im, 0.6)
@@ -130,6 +135,44 @@ def hip_frac(im: Image.Image, fig) -> float | None:
     return round(float((sole - hip) / (sole - top)), 3)
 
 
+def widths(im: Image.Image) -> dict:
+    """How wide the body is (fitted clothes in a studio photo): the silhouette's width at the waist and at the hips,
+    over the standing height; only the run through the body's middle counts (an arm apart from the body does not)."""
+    from istyles_ai import person_prep, pose as P
+    lm = P.landmarks(im)
+    if not lm:
+        return {}
+    a = lm[0]
+    m = person_prep._mask(im) > 128
+    ys = np.where(m.any(axis=1))[0]
+    if len(ys) < 50:
+        return {}
+    height = float(ys.max() - ys.min())
+    sh = (a[P.L_SH, 1] + a[P.R_SH, 1]) / 2
+    hip = (a[P.L_HIP, 1] + a[P.R_HIP, 1]) / 2
+    cx = int(round((a[P.L_HIP, 0] + a[P.R_HIP, 0]) / 2))
+    out = {}
+    for name, y in (("waist_w", sh + 0.7 * (hip - sh)), ("hip_w", hip + 0.03 * height)):
+        y = int(round(y))
+        if not (0 <= y < m.shape[0] and 0 <= cx < m.shape[1]) or not m[y, cx]:
+            continue
+        row = m[y]
+        l = cx
+        while l > 0 and row[l - 1]:
+            l -= 1
+        r = cx
+        while r < len(row) - 1 and row[r + 1]:
+            r += 1
+        out[name] = round((r - l) / height, 4)
+    return out
+
+
+def build_of(im: Image.Image) -> dict:
+    """The build the local vision model reads from an image (physique.BUILD_PROMPT)."""
+    from istyles_ai import physique
+    return physique.parse(describe(im, physique.BUILD_PROMPT, 80))
+
+
 def score(src: Image.Image | None, out: Image.Image) -> dict:
     from istyles_ai import pose
     f, fig = face_box(out), figure(out)
@@ -141,6 +184,8 @@ def score(src: Image.Image | None, out: Image.Image) -> dict:
         r["fig_h_frac"] = round((fig[3] - fig[1]) / out.height, 3)
     r.update(skeleton(out, f))
     r["hip_frac"] = hip_frac(out, fig)
+    r.update(widths(out))
+    r["legs"] = pose.legs_seen(out)
     if src is not None:
         r["identity"] = pose.same_person(src, out).get("score")
     return r

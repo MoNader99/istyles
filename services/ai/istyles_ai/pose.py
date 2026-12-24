@@ -295,9 +295,11 @@ DEFAULT_POSES = ("front_relaxed", "three_quarter", "hands_in_pockets", "walking"
 STUDIO_POSE = {
     "man": "standing tall and facing the camera, feet hip-width apart and both flat on the floor, shoulders relaxed and "
            "squared, arms hanging relaxed at the sides with the hands empty",
-    "woman": "standing facing the camera in a relaxed catalogue pose, both feet flat on the floor a little apart, the "
-             "weight resting slightly more on one leg so the hips tilt gently, shoulders relaxed, arms hanging softly at "
-             "the sides with a slight bend at the elbows and the hands empty",
+    # "the weight more on one leg" gave a woman a third leg (2026-12-24): the legs are simply apart and straight; the
+    # women's pose differs in the posture and arms
+    "woman": "standing facing the camera in a relaxed elegant catalogue pose, feet hip-width apart and both flat on the "
+             "floor, two straight legs clearly apart, shoulders relaxed and back, arms hanging softly at the sides with a "
+             "slight bend at the elbows and the hands empty",
     "child": "standing naturally facing the camera, feet a little apart and both flat on the floor, arms relaxed at the "
              "sides with the hands empty, a friendly relaxed expression",
     "": "standing straight and facing the camera, both feet flat on the floor a little apart, arms relaxed at the sides "
@@ -327,6 +329,31 @@ def pose_prompt(pose_id: str, m: dict | None = None, sex: str = "") -> str:
     return prompts.person(f"Change only the pose: {pose_words(pose_id, sex)}", m)
 
 
+def legs_seen(img: Image.Image, mask: np.ndarray | None = None) -> int | None:
+    """How many legs the silhouette shows below the hands (a studio photo: 2, or 1 when they touch or under a long
+    dress). 3 or more is an extra leg drawn by the image model (a third foot appeared on a woman whose phone photo had
+    wide trousers, 2026-12-24); None when there is no standing figure to measure."""
+    from . import person_prep
+    m = (person_prep._mask(img) if mask is None else mask) > 128
+    rows = np.where(m.any(axis=1))[0]
+    if len(rows) < 50:
+        return None
+    top, sole = int(rows.min()), int(rows.max())
+    h = sole - top
+    min_w, min_gap = max(3, int(0.008 * m.shape[1])), max(2, int(0.004 * m.shape[1]))
+    counts = []
+    for f in (0.02, 0.05, 0.09, 0.13, 0.17, 0.21):
+        xs = np.flatnonzero(m[int(sole - f * h)])
+        if not len(xs):
+            counts.append(0)
+            continue
+        cut = np.flatnonzero(np.diff(xs) > min_gap)          # a gap wider than min_gap separates two legs
+        starts, ends = np.r_[xs[0], xs[cut + 1]], np.r_[xs[cut], xs[-1]]
+        counts.append(int(((ends - starts + 1) >= min_w).sum()))
+    counts.sort()
+    return counts[len(counts) // 2]          # the median row: one odd row (a shoelace, a shadow) does not decide
+
+
 def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str) -> dict:
     """Is the generated photo usable: a full body in the asked pose, the same person (SFace) and the same facial hair,
     or lack of it (SFace alone passed beards put on women)?"""
@@ -334,6 +361,10 @@ def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str
     ident = same_person(original, generated)
     hair = facial_hair_kept(original, generated)
     pose_ok = bool(d.get("found")) and d.get("full_body", False) and (STUDIO if pose_id == "studio" else POSES[pose_id])["check"](d)
-    return {"pose_ok": pose_ok, "pose": {k: d.get(k) for k in ("facing", "turned", "arms", "full_body", "stepping")},
-            "identity": ident, "facial_hair": hair,
-            "usable": pose_ok and ident.get("same") is True and hair.get("ok") is True}
+    legs = legs_seen(generated) if pose_ok else None
+    out = {"pose_ok": pose_ok, "pose": {k: d.get(k) for k in ("facing", "turned", "arms", "full_body", "stepping")},
+           "identity": ident, "facial_hair": hair, "legs": legs,
+           "usable": pose_ok and ident.get("same") is True and hair.get("ok") is True and not (legs or 0) >= 3}
+    if (legs or 0) >= 3:
+        out["why"] = "an extra leg was drawn"
+    return out

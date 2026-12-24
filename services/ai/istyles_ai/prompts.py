@@ -137,16 +137,6 @@ FACE_REF = ("Image {n} is a close-up of this person's face: draw the face exactl
             "lips, jawline and skin, sharp and natural, at the size and angle of the head in image 1")
 
 
-FIGURE = {
-    # 2026-12-24: without the figure words FLUX drew women with a man's straight torso; "shoulders narrower than the
-    # hips" (a pear stereotype) is gone again, the person's own shoulders are kept
-    "woman": "a woman's body with feminine proportions: a soft rounded bust, a clearly defined waist and gently curved "
-             "hips and thighs",
-    "man": "a man's body with masculine proportions: shoulders broader than the hips and a straight waist",
-    "boy": "a child's body with the natural proportions of a boy this age",
-    "girl": "a child's body with the natural proportions of a girl this age",
-    "child": "a child's body with the natural proportions of a child this age",
-}
 BASICS = {
     # the standard basics, cut for the person (men's chinos on a woman made her look like a man)
     ("man", False): "a plain white fitted men's crew-neck t-shirt, dark grey men's slim straight-leg trousers and plain white sneakers",
@@ -168,10 +158,12 @@ CAMERA = ("photographed from a distance with an 85 mm lens and the camera at wai
 
 
 def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = False, face_image: int | None = None,
-                 who: str = "") -> str:
+                 who: str = "", build: dict | None = None) -> str:
     """The standard base picture of a user: the same face and age, their true build, plain fitted basics cut for them,
     the studio stage. Every try-on starts from it, so a baggy starting photo never makes the body look larger.
-    who: man | woman | boy | girl | child | "" (the profile's own choice; unknown stays neutral, never guessed)."""
+    who: man | woman | boy | girl | child | "" (the profile's own choice; unknown stays neutral, never guessed).
+    build: this person's build read from their photo (physique.read); the figure is theirs, not one per sex."""
+    from . import physique
     child = who in ("boy", "girl", "child")
     noun = who or "person"
     age = AGE["child" if child else "adult"]
@@ -183,9 +175,12 @@ def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = F
                 "the camera and any glasses or sunglasses taken off")
     if face_image:
         keep += ". " + FACE_REF.format(n=face_image).replace(", at the size and angle of the head in image 1", "")
-    shape = body(m, loose_hint=True)
-    if who in FIGURE:
-        shape += "; " + FIGURE[who]
+    # a heavy body: "loose clothing hangs over a body of that size" made heavy people slimmer (2026-12-24)
+    shape = (body(m, loose_hint=True) if not physique.heavy(build or {}, m, who) or m else
+             "Body: exactly the same heavy body size, weight and shape as in image 1, under the loose clothes")
+    figure = physique.words(who, build or {}, m)
+    if figure:
+        shape += "; " + figure
     if who:
         shape += "; " + LEGS["child" if child else "adult"]
     pron = "her" if who in ("woman", "girl") else "him" if who in ("man", "boy") else "them"

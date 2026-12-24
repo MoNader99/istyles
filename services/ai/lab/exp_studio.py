@@ -10,7 +10,7 @@ from PIL import Image
 
 from istyles_ai import person_prep, pose, prompts
 from . import lab, proportion
-from .subjects import SUBJECTS
+from .subjects import BUILD, SUBJECTS
 
 WHO = {sid: (who, hijab) for sid, who, hijab, _ in SUBJECTS}
 BASE = {"man": "boxers", "woman": "bra_briefs", "boy": "", "girl": ""}
@@ -58,9 +58,9 @@ PROPORTION = {
 
 def studio_prompt(cfg: dict, who: str, hijab: bool, m: dict | None, face_n: int | None, pose_id: str = "front_relaxed") -> str:
     v = cfg["prompt"]
-    if v == "prod":
-        return prompts.studio_model(pose.pose_words(pose_id, pose.sex_of(BASE[who])), m, head_covering=hijab,
-                                    face_image=face_n, base_layer=BASE[who])
+    if v == "prod":   # the production prompt as it is now (the person's own build when given)
+        return prompts.studio_model(pose.studio_words(who), m, head_covering=hijab, face_image=face_n, who=who,
+                                    build=cfg.get("_build"))
     child = who in ("boy", "girl")
     sex = "man" if who in ("man", "boy") else "woman"
     keep = ("Identical face, hairstyle, skin tone and height, " + AGE[who] + ", with both eyes clearly visible and looking "
@@ -93,6 +93,14 @@ def studio_prompt(cfg: dict, who: str, hijab: bool, m: dict | None, face_n: int 
 
 CONFIGS = {
     "prod":      {"prompt": "prod", "size": (768, 1152), "face": True, "steps": 4},
+    # each person's own build: read from their photo (production) or the true one (the upper bound)
+    "dyn1024": {"prompt": "prod", "size": (1024, 1536), "face": True, "steps": 4, "fix": True, "build": "read"},
+    "truth1024": {"prompt": "prod", "size": (1024, 1536), "face": True, "steps": 4, "fix": True, "build": "truth"},
+    "neutral1024": {"prompt": "prod", "size": (1024, 1536), "face": True, "steps": 4, "fix": True, "build": "none"},
+    "over1024": {"prompt": "prod", "size": (1024, 1536), "face": True, "steps": 4, "fix": True, "build": "over"},
+    # v3: read from the unstretched photo, no leg stretch for a heavy body, heavy-body wording (prompts.studio_model)
+    "v3_1024": {"prompt": "prod", "size": (1024, 1536), "face": True, "steps": 4, "fix": "auto", "build": "over"},
+    "v3nofix1024": {"prompt": "prod", "size": (1024, 1536), "face": True, "steps": 4, "fix": False, "build": "over"},
     "prod1024":  {"prompt": "prod", "size": (1024, 1536), "face": True, "steps": 4},
     "v2":        {"prompt": "v2", "size": (768, 1152), "face": True, "steps": 4},
     "v2prop":    {"prompt": "v2prop", "size": (768, 1152), "face": True, "steps": 4},
@@ -118,13 +126,26 @@ def run(name: str, subjects: list[str], seed: int = 7):
         sid = s[:2]
         who, hijab = WHO[sid]
         src = Image.open(os.path.join(lab.ROOT, "subjects", f"SCENARIO-{s}.png")).convert("RGB")
-        photo, fixinfo = (proportion.correct(src, child=who in ("boy", "girl")) if cfg.get("fix") else (src, {}))
+        reading = {}
+        if cfg.get("build") == "read":
+            reading = lab.build_of(src)
+        elif cfg.get("build") == "truth":
+            reading = {"build": BUILD[sid]}
+        elif cfg.get("build") == "over":      # as production: asked about the unstretched photo, framed
+            from istyles_ai import physique
+            f0, m0 = person_prep.frame(src)
+            reading = physique.from_overweight(lab.describe(m0["hires"] if m0.get("hires") is not None else f0,
+                                                            physique.OVER_PROMPT, 8))
+        fix = cfg.get("fix")
+        if fix == "auto":                     # stretching the legs made heavy legs look thin: not for a heavy body
+            fix = reading.get("build") != "plus-size"
+        photo, fixinfo = (proportion.correct(src, child=who in ("boy", "girl")) if fix else (src, {}))
         framed, meta = person_prep.frame(photo)
         face_ref = person_prep.face_reference(meta, framed) if cfg["face"] else None
         w, h = cfg["size"]
         ref = (meta["hires"] if meta.get("hires") is not None else framed).resize((w, h), Image.LANCZOS)
         refs = [ref] + ([face_ref] if face_ref is not None else [])
-        prompt = studio_prompt(cfg, who, hijab, None, 2 if face_ref is not None else None)
+        prompt = studio_prompt({**cfg, "_build": reading}, who, hijab, None, 2 if face_ref is not None else None)
         out, secs = lab.gen(prompt, refs, w, h, cfg["steps"], seed)
         steps_dir = lab.out_dir("studio", name, "steps")
         if fixinfo.get("stretched", 1.0) > 1.0:
@@ -138,6 +159,10 @@ def run(name: str, subjects: list[str], seed: int = 7):
         sc = lab.score(src, final)
         sc["seconds"] = secs
         sc["fix"] = fixinfo
+        sc["truth"] = BUILD.get(sid)
+        sc["reading"] = reading
+        if cfg.get("build"):
+            sc["out_build"] = lab.build_of(final)
         rows[s] = sc
         lab.save(final, os.path.join(d, f"{s}.png"))
         sheet.append((final, f"{s} id {sc.get('identity')} heads {sc.get('heads')}\nsharp {sc.get('sharp')} {secs}s"))

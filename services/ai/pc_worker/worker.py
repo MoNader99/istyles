@@ -174,6 +174,7 @@ def http(method, path, body=None, timeout=40, extra=None):
 
 def render(pipe, job):
     refs = [Image.open(io.BytesIO(base64.b64decode(b))).convert("RGB") for b in job["images"]]
+    use_lora(pipe, (job.get("extra") or {}).get("lora"))      # lab only: None for every app job
     t0 = time.time()
     with torch.inference_mode():
         embeds, _ = pipe.encode_prompt(job["prompt"], device=pipe._execution_device)
@@ -481,7 +482,218 @@ def _fashn_run(job, ex):
     stats.update(total_s=round(time.time() - t, 1), load_s=_fashn_proc["load_s"] if cold else 0.0)
     return {"images": [{"png_b64": base64.b64encode(buf.getvalue()).decode()}], "fashn": stats}
 
+# ---- LAB: LoRA training (ai-toolkit, MIT) on FLUX.2 klein BASE 4B (Apache-2.0), and LoRAs at inference ------------
+# Own venv, installed on the Mac's first "train" job. While a training run is alive the GPU belongs to it: every
+# GPU job gets "busy: training" at once (the Mac reports the studio as busy) until the run ends or is stopped.
+AITK_DIR = r"C:\istyles\aitk"
+AITK_PY = AITK_DIR + r"\venv\Scripts\python.exe"
+AITK_REV = "6eb28f05499e115caab83de46e65756d60bd3c00"          # ostris/ai-toolkit (MIT), 2026-12-23
+AITK_CODE = f"https://github.com/ostris/ai-toolkit/archive/{AITK_REV}.zip"
+BASE_REPO, BASE_REV = "black-forest-labs/FLUX.2-klein-base-4B", "a3b4f4849157f664bdbc776fd7453c2783562f4d"
+_train = {"status": "not installed", "p": None, "name": None, "log": [], "started": 0.0}
+
+
+def _aitk_ready():
+    return os.path.exists(AITK_DIR + r"\ready")
+
+
+def _aitk_install():
+    import shutil, subprocess, zipfile
+    try:
+        free = shutil.disk_usage("C:\\").free / 2**30
+        log(f"train: installing ai-toolkit (one time); {free:.0f} GB free on C:")
+        if free < 40:
+            raise RuntimeError(f"only {free:.0f} GB free on C:, need 40")
+        os.makedirs(AITK_DIR, exist_ok=True)
+        env = {**os.environ, "HF_HUB_OFFLINE": "0", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
+        code = AITK_DIR + r"\code"
+        if not os.path.exists(code + r"\run.py"):
+            z = AITK_DIR + r"\aitk.zip"
+            urllib.request.urlretrieve(AITK_CODE, z)
+            with zipfile.ZipFile(z) as f:
+                f.extractall(AITK_DIR + r"\tmp")
+            inner = os.path.join(AITK_DIR, "tmp", os.listdir(AITK_DIR + r"\tmp")[0])
+            shutil.move(inner, code)
+            shutil.rmtree(AITK_DIR + r"\tmp", ignore_errors=True)
+            os.remove(z)
+        steps = [
+            [sys.executable, "-c", "pass"] if os.path.exists(AITK_PY) else [sys.executable, "-m", "venv", AITK_DIR + r"\venv"],
+            [AITK_PY, "-m", "pip", "install", "-q", "torch==2.14.1+cu130", "torchvision", "--index-url",
+             "https://download.pytorch.org/whl/cu130"],
+            [AITK_PY, "-m", "pip", "install", "-q", "-r", code + r"\requirements.txt"],
+            [AITK_PY, "-c", "from huggingface_hub import snapshot_download as s; "
+             f"s('{BASE_REPO}', revision='{BASE_REV}', allow_patterns=['flux-2-klein-base-4b.safetensors', '*.json', '*.md']); "
+             "s('Qwen/Qwen3-4B'); s('ai-toolkit/flux2_vae')"],
+        ]
+        for n, cmd in enumerate(steps, 1):
+            _train["status"] = f"installing step {n}/{len(steps)}"
+            t = time.time()
+            r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=7200, cwd=code)
+            log(f"train: install step {n}/{len(steps)} exit {r.returncode} in {time.time() - t:.0f}s {(r.stderr or '')[-300:] if r.returncode else ''}")
+            if r.returncode:
+                raise RuntimeError((r.stderr or r.stdout)[-600:])
+        open(AITK_DIR + r"\ready", "w").write(time.strftime("%Y-%m-%d %H:%M"))
+        _train["status"] = "ready"
+        log("train: ai-toolkit installed")
+    except Exception as e:
+        _train["status"] = "install failed"
+        log(f"train: install failed: {str(e)[-600:]}")
+
+
+def training() -> bool:
+    p = _train["p"]
+    return p is not None and p.poll() is None
+
+
+def _safe_name(s):
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", s or ""):
+        raise ValueError("bad name")
+    return s
+
+
+def train_start(job, extras):
+    """extra: name, config (YAML text, dataset paths relative to the run folder), files (list of 'sub/file.ext'),
+    fetched from the Mac at /pc/lab/<name>/<file>."""
+    import re, subprocess, threading
+    if not _aitk_ready():
+        if not _train["status"].startswith("installing"):
+            _train["status"] = "installing"
+            threading.Thread(target=_aitk_install, daemon=True).start()
+        return {"error": f"train {_train['status']}"}
+    if training():
+        return {"error": f"already training {_train['name']}"}
+    ex = job.get("extra") or {}
+    name = _safe_name(ex.get("name"))
+    run = os.path.join(AITK_DIR, "runs", name)
+    for f in ex.get("files", []):
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,40}/[A-Za-z0-9_\-.]{1,80}", f) or ".." in f:
+            return {"error": f"bad file {f}"}
+        dst = os.path.join(run, *f.split("/"))
+        if os.path.exists(dst):
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        urllib.request.urlretrieve(f"{MAC}/pc/lab/{name}/{f}", dst)
+    cfg = ex["config"].replace("{RUN}", run.replace("\\", "/"))
+    open(os.path.join(run, "config.yaml"), "w").write(cfg)
+    if extras.seg is not None:
+        extras.seg.to("cpu")            # the run gets the whole GPU
+    gc.collect(); torch.cuda.empty_cache()
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "PYTHONUNBUFFERED": "1", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
+    out = open(os.path.join(run, "train.log"), "ab")
+    p = subprocess.Popen([AITK_PY, "run.py", os.path.join(run, "config.yaml")], cwd=AITK_DIR + r"\code",
+                         stdout=out, stderr=subprocess.STDOUT, env=env)
+    _train.update(p=p, name=name, started=time.time())
+    log(f"train: {name} started (pid {p.pid})")
+
+    def watch():
+        last = 0
+        while p.poll() is None:
+            time.sleep(60)
+            tail = _tail(os.path.join(run, "train.log"))
+            if time.time() - last > 300:
+                log(f"train: {name} {tail[-1][:200] if tail else ''}")
+                last = time.time()
+        log(f"train: {name} ended with exit {p.returncode}: {' | '.join(_tail(os.path.join(run, 'train.log'))[-3:])[:600]}")
+        if extras.seg is not None:
+            extras.seg.to("cuda")
+    threading.Thread(target=watch, daemon=True).start()
+    return {"started": name}
+
+
+def _tail(path, n=12):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2); size = f.tell(); f.seek(max(0, size - 20000))
+            text = f.read().decode("utf-8", "replace").replace("\r", "\n")
+        return [l.strip() for l in text.split("\n") if l.strip()][-n:]
+    except OSError:
+        return []
+
+
+def train_status(job):
+    ex = job.get("extra") or {}
+    name = _safe_name(ex.get("name") or _train["name"] or "none")
+    run = os.path.join(AITK_DIR, "runs", name)
+    outs = []
+    for root, _, files in os.walk(os.path.join(run, "output")):
+        outs += [os.path.relpath(os.path.join(root, f), run).replace("\\", "/") for f in files if f.endswith(".safetensors")]
+    samples = []
+    for root, _, files in os.walk(os.path.join(run, "output")):
+        samples += [os.path.relpath(os.path.join(root, f), run).replace("\\", "/") for f in files if f.endswith((".jpg", ".png"))]
+    return {"status": _train["status"] if not _aitk_ready() else ("training" if training() and _train["name"] == name else "idle"),
+            "name": name, "elapsed_s": round(time.time() - _train["started"]) if training() else None,
+            "log": _tail(os.path.join(run, "train.log")), "outputs": sorted(outs), "samples": sorted(samples)[-12:],
+            "gpu_free_gb": round(torch.cuda.mem_get_info()[0] / 2**30, 2)}
+
+
+def train_fetch(job):
+    ex = job.get("extra") or {}
+    name = _safe_name(ex.get("name"))
+    rel = ex.get("file", "")
+    if ".." in rel or rel.startswith(("/", "\\")):
+        return {"error": "bad file"}
+    path = os.path.join(AITK_DIR, "runs", name, *rel.split("/"))
+    data = open(path, "rb").read()
+    if len(data) > 70 * 2**20:
+        return {"error": "file too large"}
+    return {"file": rel, "b64": base64.b64encode(data).decode(), "bytes": len(data)}
+
+
+def train_stop(job):
+    if training():
+        _train["p"].kill()
+        return {"stopped": _train["name"]}
+    return {"stopped": None}
+
+
+_lora = {"loaded": set(), "active": None}
+
+
+def use_lora(pipe, spec):
+    """spec: None (plain model) or {"name": run, "file": "output/x/x.safetensors", "scale": 1.0}: a LoRA trained here."""
+    if not spec:
+        if _lora["active"] is not None:
+            pipe.disable_lora()
+            _lora["active"] = None
+        return
+    name, rel = _safe_name(spec["name"]), spec["file"]
+    if ".." in rel:
+        raise ValueError("bad lora file")
+    try:
+        import peft  # noqa: F401  (diffusers loads LoRAs through it)
+    except ImportError:
+        import subprocess
+        log("lora: installing peft (one time)")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "peft==0.22.0"],
+                       capture_output=True, text=True, timeout=900)
+    key = (name + "_" + os.path.basename(rel).replace(".safetensors", "")).replace("-", "_").replace(".", "_")
+    if key not in _lora["loaded"]:
+        pipe.load_lora_weights(os.path.join(AITK_DIR, "runs", name, *rel.split("/")), adapter_name=key)
+        _lora["loaded"].add(key)
+    pipe.enable_lora()
+    pipe.set_adapters([key], adapter_weights=[float(spec.get("scale", 1.0))])
+    _lora["active"] = key
+
+
+def no_quick_edit():
+    """A click in the console window (QuickEdit "Select" mode) blocks every print, so the worker froze mid-job until
+    Escape was pressed (2026-12-24, 16:37-16:59). The console's QuickEdit is switched off for this window."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)                                  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(mode)):
+            k.SetConsoleMode(h, (mode.value & ~0x0040) | 0x0080)    # QuickEdit off, extended flags on
+    except Exception:
+        pass
+
+
 def main():
+    no_quick_edit()
     pipe = load()
     extras = Extras()
     caps = extras.load()
@@ -503,7 +715,19 @@ def main():
                 _fashn_proc["p"].kill(); _fashn_proc["p"] = None    # the app's jobs always get the whole GPU
                 log("fashn eval: unloaded for an app job")
             try:
-                if job["kind"] == "segment":
+                if job["kind"] == "train":
+                    res = train_start(job, extras)
+                    log(f"job {job['id']} train: {json.dumps(res)[:300]}")
+                elif job["kind"] == "train_status":
+                    res = train_status(job)
+                elif job["kind"] == "train_fetch":
+                    res = train_fetch(job)
+                elif job["kind"] == "train_stop":
+                    res = train_stop(job)
+                    log(f"train: stopped {res}")
+                elif training():
+                    res = {"error": "busy: training"}     # the run has the GPU; the Mac reports the studio as busy
+                elif job["kind"] == "segment":
                     res = extras.segment(Image.open(io.BytesIO(base64.b64decode(job["images"][0]))))
                     log(f"job {job['id']} segment {time.time() - t0:.1f}s")
                 elif job["kind"] == "chat":

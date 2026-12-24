@@ -9,7 +9,11 @@ import os
 import re
 import secrets
 
-from fastapi import APIRouter, Form, HTTPException, Request
+import asyncio
+import io
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from PIL import Image
 
 from .render import BROKER, Job, _client_local
 
@@ -78,3 +82,12 @@ def lora_spec(lora: str) -> dict | None:
     if ".." in str(d.get("file", "")):
         raise HTTPException(422, "bad lora file")
     return {"name": d["name"], "file": str(d["file"]), "scale": float(d.get("scale", 1.0))}
+
+
+@router.post("/lab/describe")
+async def lab_describe(request: Request, image: UploadFile = File(...), prompt: str = Form(...), max_tokens: int = Form(120)):
+    """The local vision model's answer about one image (Qwen3-VL-2B on the PC), for scoring lab results."""
+    _client_local(request)
+    from . import gpu
+    img = Image.open(io.BytesIO(await image.read())).convert("RGB")
+    return {"text": await asyncio.to_thread(gpu.describe, img, prompt, max(16, min(int(max_tokens), 400)))}
