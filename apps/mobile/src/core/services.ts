@@ -30,7 +30,7 @@ export const auth = {
 
 export const profile = {
   me: () => api<Me>('/me'),
-  update: (b: Partial<{ displayName: string | null; bodySetupMode: string; unitSystem: string; baseLayer: BaseLayer | null; hijab: boolean | null }>) => api('/me/profile', { method: 'PUT', body: b }),
+  update: (b: Partial<{ displayName: string | null; bodySetupMode: string; unitSystem: string; baseLayer: BaseLayer | null; hijab: boolean | null; child: boolean | null }>) => api('/me/profile', { method: 'PUT', body: b }),
   setPreferences: (b: Partial<Me['preference']>) => api('/me/preferences', { method: 'PUT', body: b }),
   setMeasurements: (m: Record<string, number>) => api('/me/measurements', { body: m }),
   uploadBodyPhoto: async (p: Picked, purpose: 'measurement' | 'tryon') =>

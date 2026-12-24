@@ -22,9 +22,9 @@ export interface Me {
   profile: {
     displayName?: string | null; bodySetupMode: string; unitSystem: string;
     /** Try-on dress rules the user confirmed (null = not confirmed yet). */
-    baseLayer?: BaseLayer | null; hijab?: boolean | null;
+    baseLayer?: BaseLayer | null; hijab?: boolean | null; child?: boolean | null;
     /** What the local AI suggested from the last try-on photo; confirmed values win. */
-    styleHints?: { hijab?: boolean; baseLayer?: BaseLayer | ''; assetId?: string; at?: string } | null;
+    styleHints?: { hijab?: boolean; child?: boolean; baseLayer?: BaseLayer | ''; assetId?: string; at?: string } | null;
   };
   preference: { styles: string[]; favoriteColors: string[]; avoidColors: string[]; occasions: string[] };
   measurements: { values: Record<string, number>; updatedAt: string } | null;

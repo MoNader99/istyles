@@ -43,8 +43,11 @@ export default function Body() {
   const hijab = p?.hijab ?? hint?.hijab ?? false;
   const base: 'boxers' | 'bra_briefs' | 'none' = p?.baseLayer ?? (hint?.baseLayer || 'none');
   const hijabSuggested = p?.hijab == null && hint?.hijab != null;
+  // an unconfirmed suggestion of a child is applied (fully dressed is the safe side)
+  const child = p?.child ?? hint?.child ?? false;
+  const childSuggested = p?.child == null && hint?.child != null;
   const baseSuggested = p?.baseLayer == null && !!hint?.baseLayer;
-  const setDress = async (b: { hijab?: boolean; baseLayer?: 'boxers' | 'bra_briefs' | null }) => {
+  const setDress = async (b: { hijab?: boolean; child?: boolean; baseLayer?: 'boxers' | 'bra_briefs' | null }) => {
     setError(undefined);
     try { await profile.update(b); haptic.success(); await qc.invalidateQueries({ queryKey: ['me'] }); } catch (e) { setError(e); }
   };
@@ -106,6 +109,8 @@ export default function Body() {
       <Section title="How try-ons dress you" footer="A try-on never shows you less covered than this. We suggest it from your photo; your choice always wins.">
         <ListRow icon="person.crop.circle" title="Wear a hijab" subtitle={hijabSuggested ? 'Suggested from your photo' : undefined}
           right={<Toggle label="Wear a hijab in try-ons" value={hijab} onChange={(v) => setDress({ hijab: v })} testID="dress-hijab" />} />
+        <ListRow icon="figure.child" title="Child's profile" subtitle={childSuggested ? 'Suggested from your photo' : 'Always fully dressed; photos stay on your Mac and PC'}
+          right={<Toggle label="Child's profile" value={child} onChange={(v) => setDress({ child: v })} testID="dress-child" />} />
         <View style={{ paddingHorizontal: space.l, paddingVertical: space.m, gap: 8 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
             <Txt v="body">Under the clothes</Txt>
