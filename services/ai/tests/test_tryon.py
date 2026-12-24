@@ -62,3 +62,42 @@ def test_real_model_end_to_end():
     assert r.status_code == 200, r.text
     assert Image.open(io.BytesIO(r.content)).size == (576, 864)
     assert "Apache-2.0" in r.headers["x-model"]
+
+
+def _items(*specs):
+    from istyles_ai import outfit_prompt as O
+    return [O.Item.parse(s) for s in specs]
+
+
+def test_a_dress_is_the_inner_layer_under_a_cardigan():
+    from istyles_ai import modesty, outfit_prompt as O
+    p = O.build(_items({"name": "green maxi dress", "slot": "full"}, {"name": "oatmeal cardigan", "slot": "mid", "wear": "open"}),
+                rules=modesty.Rules("bra_briefs"))
+    assert "Innermost layer" not in p                       # the cardigan was called the innermost layer (2026-12-24)
+    assert p.index("Full outfit piece") < p.index("Worn on top of the green maxi dress")
+
+
+def test_a_new_hijab_replaces_the_head_covering():
+    from istyles_ai import modesty, outfit_prompt as O
+    items = _items({"name": "green maxi dress", "slot": "full"}, {"name": "rose chiffon hijab", "slot": "accessory"})
+    p = O.build(items, rules=modesty.Rules("bra_briefs", True))
+    assert "the same head covering worn exactly as in image 1" not in p
+    assert "On the head, in place of any head covering from image 1: the rose chiffon hijab" in p
+    only = O.build(_items({"name": "rose chiffon hijab", "slot": "accessory"}), rules=modesty.Rules("bra_briefs", True))
+    assert "the same head covering worn exactly as in image 1" not in only and "in place of any head covering" in only
+    # a plain scarf is not assumed to go on the head
+    p2 = O.build(_items({"name": "green maxi dress", "slot": "full"}, {"name": "wool scarf", "slot": "accessory"}),
+                 rules=modesty.Rules("bra_briefs", True))
+    assert "the same head covering worn exactly as in image 1" in p2 and "Accessory: the wool scarf" in p2
+
+
+def test_a_child_wears_a_tshirt_under_an_overall_dress():
+    from istyles_ai import modesty, outfit_prompt as O
+    child = O.build(_items({"name": "denim overall dress", "slot": "full"}), rules=modesty.Rules("", False, True))
+    assert "Innermost layer: a plain white short-sleeve cotton t-shirt" in child
+    assert "Full outfit piece, worn over the plain white short-sleeve cotton t-shirt" in child
+    # their own top chosen: no extra t-shirt; an adult's piece is shown as designed (rule 1)
+    assert "cotton t-shirt" not in O.build(_items({"name": "striped tee", "slot": "base"}, {"name": "denim overall dress", "slot": "full"}),
+                                           rules=modesty.Rules("", False, True))
+    assert "cotton t-shirt" not in O.build(_items({"name": "denim overall dress", "slot": "full"}), rules=modesty.Rules("bra_briefs"))
+    assert "cotton t-shirt" not in O.build(_items({"name": "lilac sundress", "slot": "full"}), rules=modesty.Rules("", False, True))

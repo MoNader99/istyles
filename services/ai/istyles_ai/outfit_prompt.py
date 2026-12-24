@@ -54,6 +54,20 @@ def _desc(it: Item, img: int) -> str:
     return (f"the {name} from image {img}" + (f" ({it.details})" if it.details else "") + (f", {w}" if w else ""))
 
 
+# a head covering in the outfit replaces the one in the photo: "the same head covering as in image 1" next to a new
+# hijab contradicted itself (2026-12-24). Only explicit words: a plain "scarf" may be worn at the neck.
+HEADWEAR = re.compile(r"\b(hijab|headscarf|head scarf|khimar|shayla|turban|under-?scarf|al-amira|amira)\b", re.I)
+# made to be worn over a top
+BIB = re.compile(r"\b(overalls?|dungarees?|pinafore|shortalls?|bib)\b", re.I)
+CHILD_TEE = "plain white short-sleeve cotton t-shirt"
+
+
+def _head(items: list[Item], rules) -> str:
+    if any(it.slot == "accessory" and HEADWEAR.search(it.name) for it in items):
+        return "the head covered by the new head covering from the outfit, over all of the hair"
+    return "the same head covering worn exactly as in image 1, over all of the hair" if rules.hijab else "hair"
+
+
 EYEWEAR = re.compile(r"glasses|sunnies|shades|eyewear|spectacles", re.I)
 
 # The photo's pose (hands in trouser pockets, hands on hips) rarely suits a new outfit: the result shows it standing
@@ -84,28 +98,44 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
         layers.append(f"{cover['legs']} opaque leggings")
         lines.append(f"- Under the skirt, dress or shorts: {cover['legs']} opaque leggings to the ankles, so the legs "
                      f"show as {cover['legs']} fabric wherever the outfit leaves them open.")
-    for n, it in enumerate(tops):
-        if n == 0 and cover.get("top"):
+    full = [it for it in items if it.slot == "full"]
+    prev = None
+    if rules.child and full and not any(t.slot in ("base", "mid") for t in tops) and any(BIB.search(it.name) for it in full):
+        # an overall dress or pinafore is made to go over a top: on a child it was drawn on bare skin (2026-12-24)
+        prev = Item(CHILD_TEE, "base")
+        layers.append(f"a {CHILD_TEE}")
+        lines.append(f"- Innermost layer: a {CHILD_TEE}, its short sleeves and collar showing around the {full[0].name}.")
+    # inside out: tops worn under (base), then the full piece, then what goes over it (mid, outer)
+    for it in [t for t in tops if t.slot == "base"] + full + [t for t in tops if t.slot != "base"]:
+        if it.slot == "full":
+            lines.append("- Full outfit piece" + (f", worn over the {prev.name}" if prev else "") + f": {_desc(it, idx[id(it)])}.")
+            prev = it
+            continue
+        if prev is None and cover.get("top"):
             where = "Worn over the layering top"
-        elif n == 0 and it.slot in ("mid", "outer"):
+        elif prev is None and it.slot in ("mid", "outer"):
             # a jacket with no top under it: "on the skin" made the model open it over a bare chest (2026-12-23)
             where = "Innermost layer, worn closed and fastened up to its collar so it fully covers the chest like a top"
-        elif n == 0:
+        elif prev is None:
             where = "Innermost layer, worn directly on the skin with nothing underneath it (no t-shirt below)"
         else:
-            under = tops[n - 1].name
+            under = prev.name
             # a coat over another jacket is drawn open: closed, the model fused the two (fur became the coat lining)
-            is_open = it.wear in ("open", "half-zip") or (it.slot == "outer" and tops[n - 1].slot in ("mid", "outer") and not it.wear)
+            is_open = it.wear in ("open", "half-zip") or (it.slot == "outer" and prev.slot in ("mid", "outer") and not it.wear)
             where = (f"Worn on top of the {under}" +
                      (f"; it is open, so the {under} stays clearly visible down the middle of the chest as its own "
                       f"separate garment" if is_open else ""))
         lines.append(f"- {where}: {_desc(it, idx[id(it)])}.")
+        prev = it
     for it in items:
         if it.slot == "full":
-            lines.append(f"- Full outfit piece: {_desc(it, idx[id(it)])}.")
+            continue
         elif it.slot == "bottom":
             lines.append(f"- Bottoms: replace the trousers, jeans, shorts or skirt from image 1 with {_desc(it, idx[id(it)])}, "
                          "in exactly that colour and wash, at the same length as in its reference image.")
+        elif it.slot == "accessory" and HEADWEAR.search(it.name):
+            lines.append(f"- On the head, in place of any head covering from image 1: {_desc(it, idx[id(it)])}, "
+                         "wrapped so it covers all of the hair, the ears and the neck.")
         elif it.slot == "accessory":
             lines.append(f"- Accessory: {_desc(it, idx[id(it)])}.")
     shoes = [it for it in items if it.slot == "shoes"]
@@ -136,7 +166,7 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
     colours = [f"the {it.name} is {it.color}" for it in items if it.color]
     listed = ("".join(f"{x}, " for x in layers) + ", ".join(it.name for it in items)
               + (f", and their own {' and '.join(keep)} from image 1" if keep else ""))
-    head = ("the same head covering worn exactly as in image 1, over all of the hair" if rules.hijab else "hair")
+    head = _head(items, rules)
     return (
         "Edit image 1. Change only the clothes of the person in image 1. Everything else must stay exactly as in image 1: "
         f"the same person with the identical face, eyes, nose, mouth, {head}, skin tone and expression, the same "
@@ -163,8 +193,10 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
 def _add_only(items, idx, feet_visible, rules, face_image, body_line) -> str:
     """Accessories or shoes only: every piece of clothing stays as it is and the listed pieces are added. The full
     re-dress prompt here made the model invent a jacket and a jumper for a beanie (2026-12-24)."""
-    head = ("the same head covering worn exactly as in image 1, over all of the hair" if rules.hijab else "hair")
-    adds = [f"- {_desc(it, idx[id(it)])}" + (", worn where it naturally goes" if it.slot == "accessory" else "")
+    head = _head(items, rules)
+    adds = [f"- {_desc(it, idx[id(it)])}" + (", worn on the head in place of any head covering from image 1, wrapped "
+                                              "so it covers all of the hair, the ears and the neck" if HEADWEAR.search(it.name)
+                                              else ", worn where it naturally goes" if it.slot == "accessory" else "")
             for it in items if it.slot == "accessory"]
     shoes = [it for it in items if it.slot == "shoes"]
     if shoes and feet_visible:

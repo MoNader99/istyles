@@ -3,6 +3,7 @@ try-on endpoint's result check (a fake worker and a fake vision model; no GPU)."
 import base64
 import io
 import json
+import os
 import threading
 
 import pytest
@@ -231,3 +232,32 @@ def test_child_tryon_refuses_before_any_image_and_never_returns_unchecked(client
     jobs = []; t = threading.Thread(target=_serve, args=(client, jobs, 1)); t.start()
     r = _tryon(client, [{"name": "cotton tee", "slot": "base"}], {"base_layer": "boxers", "child": True}); t.join()
     assert r.status_code == 422 and r.json()["detail"]["blocked"] == "result check unavailable"
+
+
+FIX = os.path.join(os.path.dirname(__file__), "fixtures", "hair")
+
+
+@pytest.mark.parametrize("name,shown", [("SCENARIO-hijab-covered.jpg", False), ("SCENARIO-hijab-covered-dark-band.jpg", False),
+                                        ("SCENARIO-hijab-fringe-showing.jpg", True), ("SCENARIO-scarf-off.jpg", True),
+                                        ("SCENARIO-hair-uncovered.jpg", True)])
+def test_hair_shown_on_real_segmenter(name, shown):
+    from istyles_ai import pose
+    if not os.path.exists(pose.HAIR_MODEL):
+        pytest.skip("weights/mediapipe/selfie_multiclass_256x256.tflite not installed")
+    assert pose.hair_shown(Image.open(os.path.join(FIX, name)).convert("RGB"))["shown"] is shown
+
+
+def test_hijab_check_trusts_the_segmenter_over_the_vision_model(monkeypatch):
+    from istyles_ai import pose
+    # the vision model said "hair visible" for every covered hijab (2026-12-24): the segmenter decides
+    monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: '{"nude": false, "hair_visible": true, "skin_bare": false}')
+    monkeypatch.setattr(pose, "hair_shown", lambda img: {"shown": False, "ratio": 0.0})
+    assert M.check_result(Image.new("RGB", (8, 8)), M.Rules(hijab=True))["ok"] is True
+    monkeypatch.setattr(pose, "hair_shown", lambda img: {"shown": True, "ratio": 0.3})
+    assert M.check_result(Image.new("RGB", (8, 8)), M.Rules(hijab=True))["why"] == "hair uncovered"
+    # no face found: the vision model's answer stands (blocked)
+    monkeypatch.setattr(pose, "hair_shown", lambda img: None)
+    assert M.check_result(Image.new("RGB", (8, 8)), M.Rules(hijab=True))["why"] == "hair uncovered"
+    monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: '{"headscarf": true, "hair_visible": true, "presentation": "woman"}')
+    monkeypatch.setattr(pose, "hair_shown", lambda img: {"shown": False, "ratio": 0.02})
+    assert M.style_hints(Image.new("RGB", (8, 8)))["hijab"] is True

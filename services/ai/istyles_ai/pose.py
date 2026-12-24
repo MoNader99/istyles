@@ -17,6 +17,10 @@ HERE = os.path.dirname(__file__)
 POSE_MODEL = os.environ.get("POSE_MODEL", os.path.join(HERE, "..", "weights", "mediapipe", "pose_landmarker_full.task"))
 SFACE = os.environ.get("SFACE_ONNX", os.path.join(HERE, "..", "weights", "sface", "face_recognition_sface_2021dec.onnx"))
 SAME_PERSON = 0.363          # SFace cosine threshold recommended by OpenCV
+HAIR_MODEL = os.environ.get("HAIR_MODEL", os.path.join(HERE, "..", "weights", "mediapipe", "selfie_multiclass_256x256.tflite"))
+# hair pixels / face-skin pixels in the head crop: every covered hijab 0-0.05, any hair showing (a fringe under the
+# scarf, the scarf off) 0.17 and up, uncovered heads 0.65-2.1 (41 lab photos, 2026-12-24)
+HAIR_SHOWN = 0.10
 
 _LOCK = threading.Lock()     # MediaPipe and OpenCV DNN objects are not thread-safe
 _M: dict = {}
@@ -52,6 +56,42 @@ def _landmarker():
                                             min_pose_detection_confidence=0.5)
         _M["pose"] = vision.PoseLandmarker.create_from_options(opts)
     return _M["pose"]
+
+
+def _segmenter():
+    if "hair" not in _M:
+        from mediapipe.tasks.python import vision
+        from mediapipe.tasks.python.core.base_options import BaseOptions
+        opts = vision.ImageSegmenterOptions(base_options=BaseOptions(model_asset_path=HAIR_MODEL),
+                                            output_category_mask=True, output_confidence_masks=True)
+        _M["hair"] = vision.ImageSegmenter.create_from_options(opts)
+    return _M["hair"]
+
+
+def hair_shown(img: Image.Image) -> dict | None:
+    """Whether hair shows on the head, from MediaPipe's selfie multiclass segmenter (Apache-2.0, on this Mac) on a
+    crop around the face: {"shown": bool, "ratio": hair/face-skin pixels}. None = no face or no model (the caller
+    decides). The local vision model answered "hair visible" for every covered hijab (0 of 28 right), this 41/41."""
+    import mediapipe as mp
+    from . import person_prep
+    if not os.path.exists(HAIR_MODEL):
+        return None
+    faces = person_prep.detect_faces(img, 0.6)
+    if not faces:
+        return None
+    x, y, w, h = max(faces, key=lambda f: f[2] * f[3])[:4]
+    cx = x + w / 2
+    crop = img.convert("RGB").crop((int(max(0, cx - w * 1.4)), int(max(0, y - h * 1.0)),
+                                    int(min(img.width, cx + w * 1.4)), int(min(img.height, y + h * 1.7))))
+    with _LOCK:
+        res = _segmenter().segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(np.asarray(crop))))
+    cat = np.squeeze(res.category_mask.numpy_view())
+    hair = int((np.squeeze(res.confidence_masks[1].numpy_view()) > 0.5).sum())
+    face = int((cat == 3).sum())
+    if face < 200:
+        return None
+    ratio = hair / face
+    return {"shown": ratio >= HAIR_SHOWN, "ratio": round(ratio, 3)}
 
 
 def landmarks(img: Image.Image) -> list[np.ndarray]:

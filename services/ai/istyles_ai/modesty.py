@@ -187,11 +187,19 @@ def style_hints(img: Image.Image) -> dict:
     d = _json(gpu.describe(img, HINT_PROMPT, 60))
     if d is None:
         return {"available": False}
-    hijab = bool(d.get("headscarf")) and not bool(d.get("hair_visible"))
+    hijab = bool(d.get("headscarf")) and not _hair(img, d)
     pres = str(d.get("presentation", "")).lower()
     base = {"man": "boxers", "woman": "bra_briefs"}.get(pres, "")
     # a suggested child profile is applied until the user says otherwise (always fully dressed is the safe side)
     return {"available": True, "hijab": hijab, "base_layer": base, "child": d.get("child") is True}
+
+
+def _hair(img: Image.Image, d: dict) -> bool:
+    """Hair showing: the hair segmenter decides (the vision model said yes for every covered hijab); without a face
+    or the model, the vision model's answer stands (it errs toward blocking)."""
+    from . import pose
+    h = pose.hair_shown(img)
+    return bool(d.get("hair_visible")) if h is None else h["shown"]
 
 
 def check_result(img: Image.Image, rules: Rules, covered: bool = False) -> dict:
@@ -206,7 +214,7 @@ def check_result(img: Image.Image, rules: Rules, covered: bool = False) -> dict:
         return {"ok": False, "why": "nudity"}
     if rules.child and (d.get("underwear") is True or d.get("skin_bare") is True and d.get("underwear") is None):
         return {"ok": False, "why": "a child shown undressed"}
-    if rules.hijab and d.get("hair_visible") is True:
+    if rules.hijab and _hair(img, d):
         return {"ok": False, "why": "hair uncovered"}
     if rules.hijab and d.get("skin_bare") is True:
         return {"ok": False, "why": "skin bare" if not covered else "skin bare under layering pieces"}
