@@ -11,7 +11,7 @@ def test_build_word_follows_height_and_weight():
 def test_body_sentence_carries_the_measurements():
     s = prompts.body({"heightCm": 165, "weightKg": 60, "waistCm": 68, "bogus": 3})
     assert "slim build" in s and "165 cm tall" in s and "weight 60 kg" in s and "waist 68 cm" in s and "bogus" not in s
-    assert "loose clothing" in prompts.body(None)       # without measurements: the body under baggy clothes
+    assert "loose clothing" in prompts.body(None, loose_hint=True) and "loose" not in prompts.body(None)
 
 
 def test_every_person_prompt_uses_the_body():
@@ -28,3 +28,31 @@ def test_studio_model_is_plain_fitted_basics_and_keeps_a_head_covering():
     assert "over all of the hair" in h and "long-sleeve top to the wrists" in h and "t-shirt" not in h
     for word in (" she ", " her ", " he ", " his ", "beard"):
         assert word not in f" {s.lower()} "
+
+
+def test_accessory_only_outfit_adds_just_the_piece():
+    p = outfit_prompt.build([outfit_prompt.Item.parse({"name": "faux fur knit beanie", "slot": "accessory"})])
+    assert "Every piece of clothing from image 1 stays exactly as it is" in p and "beanie from image 2" in p
+    for word in ("jacket", "overshirt", "knit,", "vest", "Remove"):     # named garments got drawn (2026-12-24)
+        assert word not in p
+
+
+def test_keep_line_names_no_garments():
+    p = outfit_prompt.build([outfit_prompt.Item.parse({"name": "grey trousers", "slot": "bottom"})])
+    assert "upper-body clothes from image 1 stay exactly as they are" in p and "jacket" not in p and " hat" not in p
+
+
+def test_removal_names_the_layer_underneath(monkeypatch):
+    assert prompts.removed("Remove the jacket.") == "jacket" and prompts.removed("take off my coat") == "coat"
+    assert prompts.removed("make the bag black") == ""
+    p = prompts.person_edit("remove the jacket", under="beige knit jumper")
+    assert "taken off the jacket and put it away: the beige knit jumper is now the outer layer" in p
+    assert "Make only this change: make the bag black" in prompts.person_edit("make the bag black")
+    from istyles_ai import gpu, render
+    from PIL import Image
+    monkeypatch.setattr(gpu, "describe", lambda img, q, n: '{"under": "Beige knit jumper!"}')
+    assert render._worn_under(Image.new("RGB", (8, 8)), "jacket") == "beige knit jumper"
+    monkeypatch.setattr(gpu, "describe", lambda img, q, n: '{"under": "brown jacket"}')
+    assert render._worn_under(Image.new("RGB", (8, 8)), "jacket") == ""         # the removed piece itself: unknown
+    monkeypatch.setattr(gpu, "describe", lambda img, q, n: None)
+    assert render._worn_under(Image.new("RGB", (8, 8)), "jacket") == ""         # offline

@@ -65,13 +65,37 @@ def product_edit(instruction: str) -> str:
         f"The whole garment alone, centred, on {STUDIO}, soft natural shadow")
 
 
-def person_edit(instruction: str, head_covering: bool = False, m: dict | None = None) -> str:
-    """A change the user asked for on their studio photo. Image 1: the current photo."""
+REMOVE = re.compile(r"^\s*(?:please\s+)?(?:remove|take\s+off|take\s+away|get\s+rid\s+of|no)\s+(?:the\s+|her\s+|his\s+|their\s+|my\s+|this\s+)?(.{2,60}?)\s*[.!]?\s*$", re.I)
+
+
+def removed(instruction: str) -> str:
+    """The piece a "remove the X" / "take off the X" change takes away, else ''."""
+    m = REMOVE.match(instruction or "")
+    return m.group(1) if m else ""
+
+
+def change_words(instruction: str, under: str = "") -> str:
+    """The user's words as the CHANGE. "remove the jacket" alone left a lighter jacket in place (2026-12-24): a
+    removal tells what happened and what shows instead, so the model redraws the layer underneath."""
+    x = removed(instruction)
+    if x:
+        # naming the layer underneath is what works: "the knit jumper is now the outer layer" removed the jacket in
+        # 3 of 3 tries; "the clothes underneath" kept it in 3 of 3 (2026-12-24). under: from the local vision model.
+        if under:
+            return (f"The person has taken off the {x} and put it away: the {under} is now the outer layer, fully "
+                    "visible with its own sleeves, colour and fit")
+        return (f"The person has taken off the {x} and put it away: the clothes that were under the {x} are now the "
+                "outer layer, fully visible with their own sleeves, colour and fit")
+    return f"Make only this change: {instruction}"
+
+
+def person_edit(instruction: str, head_covering: bool = False, m: dict | None = None, under: str = "") -> str:
+    """A change the user asked for on their studio photo or a try-on picture. Image 1: the current photo."""
     keep = "Identical face, hairstyle, skin tone, body shape and height; everything the change does not mention stays exactly as it is"
     if head_covering:
         keep += ", and the same head covering worn exactly as in image 1, over all of the hair"
     return compose("Image 1 shows a person. Show this exact same person", keep + ". " + body(m),
-                   f"Make only this change: {instruction}", PERSON_FRAME)
+                   change_words(instruction, under), PERSON_FRAME)
 
 
 # --- the user's real body: from their saved measurements, so loose clothes in a photo never read as a larger body ---
@@ -92,13 +116,16 @@ def build_word(m: dict) -> str:
             else "full-figured" if bmi < 32 else "plus-size")
 
 
-def body(m: dict | None) -> str:
-    """One sentence on the body to draw. With measurements: the build and the numbers. Without: the body under the
-    clothes in image 1, read from the face, neck, wrists and ankles rather than from loose fabric."""
+def body(m: dict | None, loose_hint: bool = False) -> str:
+    """One sentence on the body to draw. With measurements: the build and the numbers. Without: the body as in image 1;
+    loose_hint (the studio photo, where the clothes are replaced): read it from the face, neck, wrists and ankles rather
+    than from loose fabric. Elsewhere the hint is left out: naming clothing made the model keep a garment (2026-12-24)."""
     m = {k: v for k, v in (m or {}).items() if k in BODY_FIELDS and isinstance(v, (int, float)) and v > 0}
     if not m:
-        return ("Body: the person's real body size and shape as shown by their face, neck, wrists and ankles in image 1; "
-                "loose clothing in image 1 hangs loosely over a body of that size")
+        if loose_hint:
+            return ("Body: the person's real body size and shape as shown by their face, neck, wrists and ankles in image 1; "
+                    "loose clothing in image 1 hangs loosely over a body of that size")
+        return "Body: exactly the same body size, shape and proportions as in image 1"
     word = build_word(m)
     nums = ", ".join(f"{round(m[k])} {BODY_FIELDS[k][1]} {BODY_FIELDS[k][0]}" if k == "heightCm"
                      else f"{BODY_FIELDS[k][0]} {round(m[k])} {BODY_FIELDS[k][1]}" for k in BODY_FIELDS if k in m)
@@ -116,5 +143,5 @@ def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = F
         keep += ", and the same head covering worn exactly as in image 1, over all of the hair"
         clothes = ("a plain white fitted long-sleeve top to the wrists, fitted dark grey straight-leg trousers to the "
                    "ankles and plain white sneakers")
-    return compose("Image 1 shows a person. Show this exact same person as a clean studio model photo", keep + ". " + body(m),
+    return compose("Image 1 shows a person. Show this exact same person as a clean studio model photo", keep + ". " + body(m, loose_hint=True),
                    f"Dress them in simple fitted basics: {clothes}. Pose: {pose_words}", PERSON_FRAME)

@@ -71,6 +71,8 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
     rules = rules or modesty.Rules()
     cover = cover or {}
     idx = {id(it): k + 2 for k, it in enumerate(items)}
+    if all(it.slot in ("accessory", "shoes") for it in items):
+        return _add_only(items, idx, feet_visible, rules, face_image, prompts.body(body))
     tops = sorted([it for it in items if it.slot in LAYER_ORDER], key=lambda it: LAYER_ORDER[it.slot])
     lines, layers = [], []
     if cover.get("top"):
@@ -118,9 +120,9 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
     keep = []                       # body parts the outfit leaves alone keep exactly what the photo shows
     if not tops and not has_full:
         keep.append("upper-body clothes")
-        lines.insert(0, "- Upper body: keep every upper-body layer from image 1 exactly as it is, including any jacket, "
-                        "overshirt or knit, with the same colours, sleeve lengths, fit and how open or closed they are. "
-                        "Do not remove, shorten or replace any of them and do not add a new shirt or layer.")
+        # no garment words here: naming "jacket, overshirt or knit" made the model add them (2026-12-24)
+        lines.insert(0, "- Upper body: the upper-body clothes from image 1 stay exactly as they are, with the same colours, "
+                        "sleeve lengths and fit, as the outermost layer.")
     if not has_full and not any(it.slot == "bottom" for it in items):
         keep.append("trousers")
         lines.append("- Bottoms: keep exactly the same trousers or skirt as in image 1, unchanged.")
@@ -148,12 +150,37 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
         + " and dress them in this outfit, layered from the inside out:\n" + "\n".join(lines) + "\n"
         "Copy every garment exactly from its reference image: the same colour, fabric, knit or weave texture, pattern, "
         "collar, buttons, zips, pockets, cuffs and length. Every garment stays a separate piece with its own clear "
-        "edges, and the layers sit naturally one over the other. Do not merge garments, and add no clothing that is "
-        f"not listed: no extra t-shirt, vest, scarf, hat or belt. They wear only: {listed}. "
+        "edges, and the layers sit naturally one over the other. Do not merge garments, and add no clothing beyond "
+        f"this list. They wear only: {listed}. "
         + (f"Keep each colour separate: {'; '.join(colours)}. " if colours else "")
         + "Natural fit and folds for their build. "
         + POSE
         + ("Both feet stand on the ground. " if feet_visible else "")
+        + "Photorealistic, sharp, natural skin texture, no text."
+    )
+
+
+def _add_only(items, idx, feet_visible, rules, face_image, body_line) -> str:
+    """Accessories or shoes only: every piece of clothing stays as it is and the listed pieces are added. The full
+    re-dress prompt here made the model invent a jacket and a jumper for a beanie (2026-12-24)."""
+    head = ("the same head covering worn exactly as in image 1, over all of the hair" if rules.hijab else "hair")
+    adds = [f"- {_desc(it, idx[id(it)])}" + (", worn where it naturally goes" if it.slot == "accessory" else "")
+            for it in items if it.slot == "accessory"]
+    shoes = [it for it in items if it.slot == "shoes"]
+    if shoes and feet_visible:
+        adds.append(f"- On the feet, in place of the shoes from image 1: {_desc(shoes[0], idx[id(shoes[0])])}")
+    names = ", ".join(it.name for it in items if it.slot == "accessory" or feet_visible)
+    return (
+        "Edit image 1. The same person with the identical face, eyes, nose, mouth, " + head + ", skin tone and "
+        "expression, the same body, the same head position and framing, the same background and lighting.\n"
+        + body_line + ".\n"
+        + (f"Image {face_image} is a close-up of this person's face: draw the face exactly like it, the same eyes, "
+           "eyebrows, nose, lips, jawline and skin, at the size and angle of the head in image 1.\n" if face_image else "")
+        + "Every piece of clothing from image 1 stays exactly as it is: the same garments, colours, layers, sleeve "
+        "lengths, fit and length. Add only these pieces:\n" + "\n".join(adds) + "\n"
+        "Copy each added piece exactly from its reference image: the same colour, material, texture, shape and details. "
+        f"The only new pieces are: {names}. "
+        + POSE + ("Both feet stand on the ground. " if feet_visible else "")
         + "Photorealistic, sharp, natural skin texture, no text."
     )
 

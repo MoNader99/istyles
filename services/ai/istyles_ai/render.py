@@ -10,6 +10,7 @@ import base64
 import hmac
 import io
 import json
+import re
 import os
 import secrets
 import time
@@ -550,6 +551,24 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
     return {**body, "cached": False}
 
 
+UNDER = ("The person in this photo wears a {x}. What single clothing item is worn directly under the {x}, visible "
+         "between its edges? Reply with JSON only: {{\"under\": \"colour and garment name in at most 4 words, or none\"}}")
+
+
+def _worn_under(img, x: str) -> str:
+    """For a removal: the garment under it, named by the local vision model ('' when unknown or offline)."""
+    if not x:
+        return ""
+    from . import gpu, modesty
+    try:
+        d = modesty._json(gpu.describe(img, UNDER.format(x=x), 40)) or {}
+    except Exception:
+        return ""
+    u = str(d.get("under") or "").strip().lower()
+    u = re.sub(r"[^a-z \-]", "", u)[:40].strip()
+    return "" if not u or u in ("none", "nothing", "unknown", "skin") or x.lower() in u else u
+
+
 STUDIO_MIN_IDENTITY = 0.75     # SFace; 0.64 on a dark night photo looked like someone else (2026-12-24)
 
 EDIT_REFUSED = {
@@ -622,7 +641,7 @@ async def render_edit(request: Request, image: UploadFile = File(...), reference
             buf = io.BytesIO(); cut.save(buf, "WEBP", quality=90, alpha_quality=100, method=4)
             return buf.getvalue(), meta, None, {}
 
-        prompt = prompts.person_edit(instr, head_covering=dress.hijab, m=_body(body))
+        prompt = prompts.person_edit(instr, head_covering=dress.hijab, m=_body(body), under=_worn_under(cur, prompts.removed(instr)))
         framed, fmeta = person_prep.frame(cur, "studio")
 
         def flux() -> bytes | None:

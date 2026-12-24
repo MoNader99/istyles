@@ -42,7 +42,7 @@ def test_prompt_layers_in_order_and_bans_extras():
     assert "skirt from image 1 with the blue jeans from image 4" in p
     assert "except their shoes" in p and "keep exactly the same shoes" in p
     assert not re.search(r"\b(he|him|his|man)\b", p, re.I)        # neutral: the person may be anyone
-    assert "no extra t-shirt" in p
+    assert "add no clothing beyond this list" in p
 
 
 def test_prompt_rejects_unknown_slot_and_injection():
@@ -418,7 +418,7 @@ def test_stylist_weather_feel_and_contradiction():
 def test_outfit_without_top_keeps_own_upper_body():
     from istyles_ai.outfit_prompt import Item, build
     p = build([Item("Cap", "accessory"), Item("Ski trousers", "bottom"), Item("Boots", "shoes")])
-    assert "except their upper-body clothes" in p and "keep every upper-body layer from image 1" in p
+    assert "except their upper-body clothes" in p and "upper-body clothes from image 1 stay exactly as they are" in p and "jacket" not in p
     assert "Remove all of the clothes" not in p and "their own upper-body clothes from image 1" in p
     p = build([Item("Tee", "base"), Item("Boots", "shoes")])          # no bottoms: own trousers stay
     assert "except their trousers" in p and "keep exactly the same trousers" in p
