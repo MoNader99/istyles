@@ -135,4 +135,44 @@ describe('picture changes (user-asked, one request each, limited per picture by 
     expect((await t.db.asset.findUniqueOrThrow({ where: { id: studio } })).status).toBe('ACTIVE');
     expect((await t.http().get(`/v1/changes/photo/${studio}`).set(auth(a.token)).expect(200)).body.used).toBe(4);
   });
+
+  it('try-on result: a change is added to the same try-on, the original stays, measurements and rules are sent', async () => {
+    const a = await newUser(t.app);
+    const b = await newUser(t.app);
+    const upload = async (r: number) => (await t.http().post('/v1/assets?kind=BODY_PHOTO_TRYON').set(auth(a.token)).attach('file', await testJpeg({ r, g: 30, b: 200 }), 'p.jpg').expect(201)).body.id as string;
+    const person = await upload(10);
+    const shown = await upload(250);
+    await t.db.asset.update({ where: { id: shown }, data: { kind: 'TRYON_RESULT' } });
+    const req = await t.db.tryOnRequest.create({ data: { userId: a.id, personAssetId: person, garmentItemIds: [], provider: 'render', status: 'COMPLETED' } });
+    const orig = await t.db.tryOnResult.create({ data: { requestId: req.id, assetId: shown, provider: 'render', isMock: false, disclaimer: 'Fit preview.' } });
+
+    await t.http().post(`/v1/changes/tryon/${orig.id}`).set(auth(a.token)).send({ instruction: 'make the bag black' }).expect(403);   // consent first
+    await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
+    await t.http().post('/v1/me/measurements').set(auth(a.token)).send({ heightCm: 165, weightKg: 60 }).expect(201);
+    await t.http().post(`/v1/changes/tryon/${orig.id}`).set(auth(b.token)).send({ instruction: 'make the bag black' }).expect(404);   // owner only
+
+    const c = (await t.http().post(`/v1/changes/tryon/${orig.id}`).set(auth(a.token)).send({ instruction: 'make the bag black' }).expect(201)).body;
+    expect(c).toMatchObject({ used: 1, limit: 2, remaining: 1 });
+    const n = seen.length;
+    await jobs.tick();
+    expect(seen.length - n).toBe(1);
+    expect(field(seen[n], 'kind')).toBe('person');
+    expect(field(seen[n], 'body')).toBe('{"heightCm":165,"weightKg":60}');
+    expect(field(seen[n], 'rules')).toBeDefined();
+    const j = (await t.http().get(`/v1/jobs/${c.jobId}`).set(auth(a.token)).expect(200)).body;
+    expect(j.status).toBe('SUCCEEDED');
+
+    const tryon = (await t.http().get(`/v1/tryon/${req.id}`).set(auth(a.token)).expect(200)).body;
+    expect(tryon.results.map((r: { id: string }) => r.id)).toEqual([orig.id, j.result.resultId]);           // both, original first
+    expect(tryon.results[1]).toMatchObject({ editOfId: orig.id, instruction: 'make the bag black', assetId: j.result.assetId, isMock: false });
+    expect((await t.db.asset.findUniqueOrThrow({ where: { id: shown } })).status).toBe('ACTIVE');            // original kept
+    await t.http().get(`/v1/assets/${j.result.assetId}/content`).set(auth(a.token)).expect(200);
+
+    // the edited picture can be changed again; the count is per try-on
+    const c2 = (await t.http().post(`/v1/changes/tryon/${j.result.resultId}`).set(auth(a.token)).send({ instruction: 'sunglasses on' }).expect(201)).body;
+    expect(c2.used).toBe(2);
+    await jobs.tick();
+    expect((await t.http().get(`/v1/tryon/${req.id}`).set(auth(a.token)).expect(200)).body.results).toHaveLength(3);
+    await t.http().post(`/v1/changes/tryon/${orig.id}`).set(auth(a.token)).send({ instruction: 'one more' }).expect(402);
+  });
 });

@@ -1,3 +1,4 @@
+import { currentMeasurements } from '../profile/measurements.js';
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AssetsService } from '../assets/assets.service.js';
@@ -5,7 +6,6 @@ import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
 import { dressRules } from '../profile/dress-rules.js';
 import { ConsentService } from '../consent/consent.service.js';
 import { TRYON_PROVIDER, FIT_DISCLAIMER, MOCK_DISCLAIMER, type AiProvider } from '../ai/provider.js';
-import { decryptJson } from '../common/crypto.js';
 import { sanitizeImage } from '../assets/image-sanitizer.js';
 import { env } from '../config/env.js';
 import type { Prisma } from '../../generated/prisma/client.js';
@@ -87,11 +87,8 @@ export class TryOnService implements OnModuleInit {
       return { data: (await this.assets.readOwned(userId, id)).data, category: i.category?.slug, name: i.name, colors: i.colors, details };
     }));
     const rules = await dressRules(this.db, userId);
-    let measurements: Record<string, number> | undefined;
-    if (req.useMeasurements) {
-      const m = await this.db.bodyMeasurement.findFirst({ where: { userId, isCurrent: true } });
-      measurements = m ? decryptJson<Record<string, number>>(m.payloadEnc) : undefined;
-    }
+    // saved measurements always shape the body (local render only): loose clothes in the photo never read as a larger body
+    const measurements = await currentMeasurements(this.db, userId);
     const t0 = Date.now();
     const images = await this.ai.tryOn({ person: person.data, garments, measurements, rules }, signal);
     const isMock = this.ai.meta.isMock;
@@ -110,13 +107,13 @@ export class TryOnService implements OnModuleInit {
   }
 
   async get(userId: string, id: string) {
-    const r = await this.db.tryOnRequest.findFirst({ where: { id, userId }, include: { results: true } });
+    const r = await this.db.tryOnRequest.findFirst({ where: { id, userId }, include: { results: { orderBy: { createdAt: 'asc' } } } });
     if (!r) throw new NotFoundException('Try-on not found');
     return r;
   }
   /** History, newest first. Each entry carries its pieces (catalogue images) so the app can show what was worn. */
   async list(userId: string, archived = false) {
-    const rows = await this.db.tryOnRequest.findMany({ where: { userId, archivedAt: archived ? { not: null } : null }, include: { results: true, outfit: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 60 });
+    const rows = await this.db.tryOnRequest.findMany({ where: { userId, archivedAt: archived ? { not: null } : null }, include: { results: { orderBy: { createdAt: 'asc' } }, outfit: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 60 });
     const ids = [...new Set(rows.flatMap((r) => r.garmentItemIds))];
     const items = await this.db.wardrobeItem.findMany({
       where: { userId, id: { in: ids } },

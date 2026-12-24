@@ -10,6 +10,7 @@ import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
 import { ConsentService } from '../consent/consent.service.js';
 import { sanitizeImage } from '../assets/image-sanitizer.js';
 import { dressRules } from '../profile/dress-rules.js';
+import { currentMeasurements } from '../profile/measurements.js';
 import { env } from '../config/env.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 
@@ -20,14 +21,19 @@ export const TIP_AFTER = 3;
 export const NEW_PHOTO_TIP = "It's easier and better to take a new photo with a better starting picture than to keep changing this one.";
 
 const ChangeReq = z.object({ instruction: z.string().trim().min(3).max(200) }).strict();
-type Target = { kind: 'item'; itemId: string; key: string } | { kind: 'photo'; assetId: string; rootId: string; key: string };
-interface EditPayload { target: string; kind: 'item' | 'photo'; itemId?: string; assetId?: string; rootId?: string; instruction: string; external: boolean }
+type Kind = 'item' | 'photo' | 'result';
+type Target = { kind: 'item'; itemId: string; key: string } | { kind: 'photo'; assetId: string; rootId: string; key: string }
+  | { kind: 'result'; resultId: string; requestId: string; key: string };
+interface EditPayload { target: string; kind: Kind; itemId?: string; assetId?: string; rootId?: string; resultId?: string; requestId?: string;
+                        instruction: string; external: boolean }
 
 /**
  * Picture changes: a generated picture (a closet piece's product photo, an AI studio photo) is made with one request
  * and never regenerated on its own. The user may ask for a change in their own words; each change is one request
  * (local AI service POST /render/edit) and replaces the picture. Changes per picture are limited by plan; failed
  * changes do not count (their credit is refunded by the job queue).
+ * A try-on result is the exception: its change is ADDED to the same try-on (editOfId + instruction), the original stays,
+ * so the outfit's history shows both. Changes are counted per try-on.
  */
 @Injectable()
 export class ChangesService implements OnModuleInit {
@@ -57,7 +63,15 @@ export class ChangesService implements OnModuleInit {
     return { used, limit, remaining: Math.max(0, limit - used), tip: used >= TIP_AFTER ? NEW_PHOTO_TIP : null };
   }
 
-  async target(userId: string, kind: 'item' | 'photo', id: string): Promise<Target> {
+  async target(userId: string, kind: Kind, id: string): Promise<Target> {
+    if (kind === 'result') {
+      const r = await this.db.tryOnResult.findFirst({ where: { id, request: { userId } }, select: { id: true, requestId: true, isMock: true } });
+      if (!r) throw new NotFoundException('Try-on result not found');
+      if (r.isMock) throw new BadRequestException('A preview made without the AI model cannot be changed');
+      if (!(await this.consent.has(userId, 'BODY_PHOTO_PROCESSING_LOCAL')))
+        throw new ForbiddenException({ message: 'Consent required before processing body photos', consentType: 'BODY_PHOTO_PROCESSING_LOCAL' });
+      return { kind, resultId: r.id, requestId: r.requestId, key: `tryon:${r.requestId}` };
+    }
     if (kind === 'item') {
       const item = await this.db.wardrobeItem.findFirst({ where: { id, userId }, select: { id: true, processedAssetId: true } });
       if (!item) throw new NotFoundException('Item not found');
@@ -72,12 +86,12 @@ export class ChangesService implements OnModuleInit {
     return { kind, assetId: a.id, rootId: a.sourceAssetId, key: `photo:${a.sourceAssetId}` };
   }
 
-  async status(userId: string, kind: 'item' | 'photo', id: string) {
+  async status(userId: string, kind: Kind, id: string) {
     const t = await this.target(userId, kind, id);
     return this.summary(await this.used(userId, t.key), await this.limit(userId));
   }
 
-  async request(userId: string, kind: 'item' | 'photo', id: string, instruction: string) {
+  async request(userId: string, kind: Kind, id: string, instruction: string) {
     const t = await this.target(userId, kind, id);
     const active = await this.db.aiJob.findFirst({
       where: { userId, type: 'IMAGE_EDIT', status: { in: ['QUEUED', 'RUNNING'] }, payload: { path: ['target'], equals: t.key } },
@@ -90,9 +104,10 @@ export class ChangesService implements OnModuleInit {
                                            used: before, limit }, HttpStatus.PAYMENT_REQUIRED);
     if (before >= limit) throw full();
     const attempt = await this.db.aiJob.count({ where: { userId, type: 'IMAGE_EDIT', payload: { path: ['target'], equals: t.key } } });
-    const external = t.kind === 'photo' && (await this.consent.has(userId, 'BODY_PHOTO_EXTERNAL_AI'));
+    const external = t.kind !== 'item' && (await this.consent.has(userId, 'BODY_PHOTO_EXTERNAL_AI'));
     const payload: EditPayload = { target: t.key, kind: t.kind, instruction, external,
-      ...(t.kind === 'item' ? { itemId: t.itemId } : { assetId: t.assetId, rootId: t.rootId }) };
+      ...(t.kind === 'item' ? { itemId: t.itemId } : t.kind === 'photo' ? { assetId: t.assetId, rootId: t.rootId }
+        : { resultId: t.resultId, requestId: t.requestId }) };
     const { job, created } = await this.jobs.enqueue({
       userId, type: 'IMAGE_EDIT', payload: payload as unknown as Prisma.InputJsonValue,
       idempotencyKey: `change:${t.key}:${attempt}`, credit: 'AI_REQUEST', timeoutSec: 600, maxAttempts: 1,
@@ -111,6 +126,11 @@ export class ChangesService implements OnModuleInit {
       oldAssetId = item.processedAssetId;
       current = (await this.assets.readOwned(userId, oldAssetId)).data;
       if (item.originalAssetId) reference = (await this.assets.readOwned(userId, item.originalAssetId).catch(() => undefined))?.data;
+    } else if (p.kind === 'result') {
+      const res = await this.db.tryOnResult.findFirst({ where: { id: p.resultId, request: { userId } } });
+      if (!res) throw new PermanentJobError('This try-on picture was removed.');
+      oldAssetId = res.assetId;
+      current = (await this.assets.readOwned(userId, res.assetId)).data;
     } else {
       const a = await this.db.asset.findFirst({ where: { id: p.assetId, userId, kind: 'BODY_PHOTO_TRYON', status: 'ACTIVE' } });
       if (!a) throw new PermanentJobError('This photo was removed or already changed.');
@@ -122,9 +142,11 @@ export class ChangesService implements OnModuleInit {
     if (reference) fd.append('reference', new Blob([new Uint8Array(reference)]), 'reference');
     fd.append('kind', p.kind === 'item' ? 'product' : 'person');
     fd.append('instruction', p.instruction);
-    if (p.kind === 'photo') {
+    if (p.kind !== 'item') {
       const r = await dressRules(this.db, userId);
       fd.append('rules', JSON.stringify({ base_layer: r.baseLayer, hijab: r.hijab }));
+      const m = await currentMeasurements(this.db, userId);
+      if (m) fd.append('body', JSON.stringify(m));
     }
     fd.append('external_consent', p.external ? 'true' : 'false');
     fd.append('image_format', 'png');
@@ -145,7 +167,17 @@ export class ChangesService implements OnModuleInit {
       if (made.id === oldAssetId || made.createdAt.getTime() < t0) throw new PermanentJobError('The change made no difference to the picture.');
     };
     let assetId: string;
-    if (p.kind === 'item') {
+    let resultId: string | null = null;
+    if (p.kind === 'result') {
+      const src = await this.db.tryOnResult.findFirst({ where: { id: p.resultId, request: { userId } } });
+      if (!src) throw new PermanentJobError('This try-on picture was removed.');
+      const made = await this.assets.storeSanitized(userId, 'TRYON_RESULT', clean.data, clean.mimeType, clean.width, clean.height);
+      fresh(made);
+      const row = await this.db.tryOnResult.create({ data: {
+        requestId: src.requestId, assetId: made.id, provider: (j.provider ?? 'local').slice(0, 40), model: (j.model ?? null)?.slice(0, 120) ?? null,
+        isMock: false, disclaimer: src.disclaimer, editOfId: src.id, instruction: p.instruction } });
+      assetId = made.id; resultId = row.id;
+    } else if (p.kind === 'item') {
       const made = await this.assets.storeSanitized(userId, 'GARMENT_PROCESSED', clean.data, clean.mimeType, clean.width, clean.height);
       fresh(made);
       const moved = await this.db.wardrobeItem.updateMany({ where: { id: p.itemId, userId, processedAssetId: oldAssetId }, data: { processedAssetId: made.id } });
@@ -162,7 +194,8 @@ export class ChangesService implements OnModuleInit {
       assetId = made.id;
     }
     const used = await this.used(userId, p.target);
-    return { assetId, replacedAssetId: oldAssetId, itemId: p.itemId ?? null, instruction: p.instruction,
+    return { assetId, replacedAssetId: p.kind === 'result' ? null : oldAssetId, editedAssetId: oldAssetId, itemId: p.itemId ?? null,
+             resultId, requestId: p.requestId ?? null, instruction: p.instruction,
              label: 'AI-edited picture', ...this.summary(used, limit) } as unknown as Prisma.InputJsonValue;
   }
 }
@@ -179,6 +212,14 @@ export class ChangesController {
   @Post('item/:itemId')
   changeItem(@CurrentUser() u: AuthUser, @Param('itemId', ParseUUIDPipe) id: string, @Body(new ZodPipe(ChangeReq)) b: z.infer<typeof ChangeReq>) {
     return this.s.request(u.id, 'item', id, b.instruction);
+  }
+
+  @Get('tryon/:resultId')
+  resultStatus(@CurrentUser() u: AuthUser, @Param('resultId', ParseUUIDPipe) id: string) { return this.s.status(u.id, 'result', id); }
+
+  @Post('tryon/:resultId')
+  changeResult(@CurrentUser() u: AuthUser, @Param('resultId', ParseUUIDPipe) id: string, @Body(new ZodPipe(ChangeReq)) b: z.infer<typeof ChangeReq>) {
+    return this.s.request(u.id, 'result', id, b.instruction);
   }
 
   @Get('photo/:assetId')

@@ -265,11 +265,11 @@ POSES: dict[str, dict] = {
 DEFAULT_POSES = ("front_relaxed", "three_quarter", "hands_in_pockets", "walking")
 
 
-def pose_prompt(pose_id: str) -> str:
+def pose_prompt(pose_id: str, m: dict | None = None) -> str:
     # Never name facial features the photo may not have (an earlier "beard" here put beards on women): the face is
     # copied from image 1, and check_suggestion() rejects a result whose lower face differs from the photo.
     from . import prompts       # one standard form for every image prompt
-    return prompts.person(f"Change only the pose: {POSES[pose_id]['words']}")
+    return prompts.person(f"Change only the pose: {POSES[pose_id]['words']}", m)
 
 
 def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str) -> dict:

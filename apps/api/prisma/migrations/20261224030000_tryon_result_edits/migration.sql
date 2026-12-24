@@ -1,0 +1,1 @@
+ALTER TABLE "TryOnResult" ADD COLUMN "editOfId" UUID, ADD COLUMN "instruction" VARCHAR(200);

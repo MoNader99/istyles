@@ -128,3 +128,23 @@ def test_poses_endpoint_is_an_outage_when_no_model_can_render(monkeypatch):
 def test_real_model_finds_no_body_on_blank_image():
     assert P.detect(Image.new("RGB", (400, 800), (240, 240, 240)))["issues"] == ["no_body"]
 
+
+
+def test_studio_photo_needs_a_close_face_match(monkeypatch):
+    from istyles_ai import person_prep, providers
+    buf = io.BytesIO(); Image.new("RGB", (64, 96), (200, 200, 200)).save(buf, "PNG"); out = buf.getvalue()
+    monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None}))
+    monkeypatch.setattr(person_prep, "restage", lambda img: img)
+    monkeypatch.setattr(P, "detect", lambda img: {"found": False})
+    prompts_seen = []
+    monkeypatch.setattr(providers, "image_task", lambda kind, prompt, *a, **k: (prompts_seen.append(prompt) or out, {"provider": "external"}))
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid: {"usable": True, "identity": {"same": True, "score": 0.64}})
+    def ask(studio, seed):
+        with TestClient(app, client=("127.0.0.1", 5000)) as c:
+            return c.post("/render/poses", data={"poses": "hands_in_pockets", "studio": str(studio).lower(), "seed": str(seed),
+                                                 "body": '{"heightCm": 165, "weightKg": 60}'},
+                          files={"person": ("p.png", out)}).json()
+    plain, studio = ask(False, 501), ask(True, 502)
+    assert len(plain["poses"]) == 1 and "slim build" in prompts_seen[0] and "t-shirt" not in prompts_seen[0]
+    assert studio["poses"] == [] and "face match" in studio["rejected"][0]["why"]
+    assert "fitted crew-neck t-shirt" in prompts_seen[1] and "sunglasses taken off" in prompts_seen[1]

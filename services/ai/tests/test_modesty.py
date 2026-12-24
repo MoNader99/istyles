@@ -153,3 +153,20 @@ def test_checker_offline_blocks_only_risky_outfits(client, monkeypatch):
     blocked = _tryon(client, [{"name": "sheer blouse", "slot": "base"}], {}); t.join()
     assert ok.status_code == 200 and ok.json()["dress_check"]["unchecked"] is True
     assert blocked.status_code == 422 and blocked.json()["detail"]["blocked"] == "result check unavailable"
+
+
+def test_one_version_and_a_second_only_when_the_first_fails_a_check(client, monkeypatch):
+    from istyles_ai import render as R
+    monkeypatch.setattr(M, "check_result", lambda img, rules, covered=False: {"ok": True})
+    def tryon(seed_tag):
+        return client.post("/render/tryon", data={"outfit": json.dumps([{"name": f"tee {seed_tag}", "slot": "base"}]), "seeds": "5",
+                                                  "retry": "true", "body": json.dumps({"heightCm": 165, "weightKg": 60})},
+                           files=[("person", ("p.png", png())), ("garments", ("g.png", png((9, 9, seed_tag))))])
+    monkeypatch.setattr(R, "_good", lambda it: True)
+    jobs = []; t = threading.Thread(target=_serve, args=(client, jobs, 1)); t.start()
+    r = tryon(1); t.join()
+    assert r.status_code == 200 and len(jobs) == 1 and jobs[0]["seeds"] == [5] and "slim build" in jobs[0]["prompt"]
+    monkeypatch.setattr(R, "_good", lambda it: False)
+    jobs = []; t = threading.Thread(target=_serve, args=(client, jobs, 2)); t.start()
+    r = tryon(2); t.join()
+    assert r.status_code == 200 and [j["seeds"] for j in jobs] == [[5], [6]] and len(r.json()["images"]) == 2

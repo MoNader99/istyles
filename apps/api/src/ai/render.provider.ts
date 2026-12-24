@@ -78,6 +78,8 @@ export class RenderTryOnProvider extends LocalAiProvider {
     fd.append('garment_side', '512');   // quality first: sharper garment and face references (measured 2026-12-23)
     fd.append('person_side', '1024');
     fd.append('rules', JSON.stringify({ base_layer: input.rules?.baseLayer ?? '', hijab: input.rules?.hijab ?? false }));
+    if (input.measurements) fd.append('body', JSON.stringify(input.measurements)); // the real build, local GPU only
+    fd.append('retry', 'true');          // one version (~35 s); a second only when the first fails a check
     const r = await fetch(`${env().LOCAL_AI_URL}/render/tryon`, { method: 'POST', body: fd, signal });
     if (r.status === 422) {
       // the renderer refuses a result that breaks the dress rules (never shown): final, not worth a retry

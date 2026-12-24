@@ -10,6 +10,8 @@ import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
 import { ConsentService } from '../consent/consent.service.js';
 import { sanitizeImage } from '../assets/image-sanitizer.js';
 import { env } from '../config/env.js';
+import { dressRules } from '../profile/dress-rules.js';
+import { currentMeasurements } from '../profile/measurements.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 
 export const POSE_IDS = ['front_relaxed', 'three_quarter', 'hands_in_pockets', 'hands_on_hips', 'walking'] as const;
@@ -30,7 +32,7 @@ function whyRejected(x?: AiRejected): string {
   if (!x?.check) return x?.why ? 'no_model' : 'unknown';
   const why = [
     x.check.pose_ok === false && 'pose',
-    x.check.identity?.same !== true && 'identity',
+    (x.check.identity?.same !== true || x.why?.startsWith('face match')) && 'identity',
     x.check.facial_hair && x.check.facial_hair.ok !== true && 'facial_hair',
   ].filter(Boolean);
   return why.length ? why.join(',') : 'unknown';
@@ -104,8 +106,14 @@ export class PosesService implements OnModuleInit {
     let best: AiPose | undefined;
     const rejected: string[] = [];
     const reasons: { pose: string; reason: string }[] = [];
+    const m = await currentMeasurements(this.db, userId);
+    const rules = await dressRules(this.db, userId);
     for (const pid of STUDIO_POSES) {
       const fd = new FormData();
+      // the standard base picture: same face, true build (measurements), plain fitted basics
+      fd.append('studio', 'true');
+      fd.append('rules', JSON.stringify({ base_layer: rules.baseLayer, hijab: rules.hijab }));
+      if (m) fd.append('body', JSON.stringify(m));
       fd.append('person', new Blob([new Uint8Array(person.data)]), 'person.jpg');
       fd.append('poses', pid);
       fd.append('external_consent', p.external ? 'true' : 'false');
@@ -168,6 +176,8 @@ export class PosesService implements OnModuleInit {
     fd.append('external_consent', p.external ? 'true' : 'false');
     fd.append('image_format', 'webp');
     fd.append('max_side', '1536');
+    const m = await currentMeasurements(this.db, userId);
+    if (m) fd.append('body', JSON.stringify(m));
     const t = AbortSignal.timeout(AI_TIMEOUT_MS);
     const t0 = Date.now();
     const r = await fetch(`${env().LOCAL_AI_URL}/render/poses`, { method: 'POST', body: fd, signal: AbortSignal.any([signal, t]) });

@@ -377,6 +377,8 @@ model TryOnResult {
   model      String?      @db.VarChar(120)
   isMock     Boolean // mock previews must never be shown as real AI output
   disclaimer String       @db.VarChar(300)
+  editOfId    String?     @db.Uuid // set when the user changed another result of this try-on in their own words
+  instruction String?     @db.VarChar(200) // the user's words for that change
   createdAt  DateTime     @default(now())
   request    TryOnRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   savedLooks SavedLook[]
