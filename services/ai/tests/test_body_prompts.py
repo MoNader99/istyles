@@ -56,3 +56,12 @@ def test_removal_names_the_layer_underneath(monkeypatch):
     assert render._worn_under(Image.new("RGB", (8, 8)), "jacket") == ""         # the removed piece itself: unknown
     monkeypatch.setattr(gpu, "describe", lambda img, q, n: None)
     assert render._worn_under(Image.new("RGB", (8, 8)), "jacket") == ""         # offline
+
+
+def test_studio_figure_follows_the_profile():
+    w = prompts.studio_model("standing", {"heightCm": 165, "weightKg": 60}, face_image=2, base_layer="bra_briefs")
+    assert "woman with her own natural feminine figure" in w and "women's crew-neck t-shirt" in w and "Image 2 is a close-up" in w
+    m = prompts.studio_model("standing", None, base_layer="boxers")
+    assert "man with his own natural build" in m and "men's" in m and "women" not in m
+    n = prompts.studio_model("standing", None)
+    assert "woman" not in n and " man " not in n

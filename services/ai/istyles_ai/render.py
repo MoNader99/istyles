@@ -459,7 +459,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         raise HTTPException(422, f"invalid rules: {e}")
     # studio=true: the standard base picture (same face, true build from the measurements, plain fitted basics)
     rkey = cache.key("poses", p_data, ",".join(ids), external_consent, image_format, max_side, seed,
-                     json.dumps(m, sort_keys=True), studio, dress.hijab)
+                     json.dumps(m, sort_keys=True), studio, dress.hijab, dress.base_layer)
     hit = cache.RESULTS.get(rkey)
     if hit is not None:
         return {**hit, "cached": True}
@@ -481,8 +481,11 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         spare = [p for p in pose.POSES if p not in ids and not pose.POSES[p]["check"](orig_pose)]
         ids = (keep + spare)[:len(ids)]
 
+    face_ref = person_prep.face_reference(meta, framed) if studio else None
+
     async def generate(pid: str):
-        prompt = (prompts.studio_model(pose.POSES[pid]["words"], m, head_covering=dress.hijab) if studio
+        prompt = (prompts.studio_model(pose.POSES[pid]["words"], m, head_covering=dress.hijab,
+                                       face_image=2 if face_ref is not None else None, base_layer=dress.base_layer) if studio
                   else pose.pose_prompt(pid, m))
         t = time.time()
 
@@ -490,7 +493,8 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             from . import gpu
             if not gpu.available("generate"):
                 return None
-            job = Job(secrets.token_hex(8), "pose", prompt, [_jpeg(framed, 768, 95)], framed.width, framed.height, 4, [seed])
+            refs = [_jpeg(framed, 768, 95)] + ([_jpeg(face_ref, 512, 95)] if face_ref is not None else [])
+            job = Job(secrets.token_hex(8), "pose", prompt, refs, framed.width, framed.height, 4, [seed])
             try:
                 return base64.b64decode(BROKER.run_sync(job, 300)["images"][0]["png_b64"])
             except Exception as e:
@@ -510,16 +514,21 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
                     "tried": pm.get("tried")}
         t = time.time()
         gen = Image.open(io.BytesIO(out)).convert("RGB")
-        if pm.get("provider") == "local":           # FLUX keeps the framing: paste the real face back when it aligns
+        if pm.get("provider") == "local" and studio:
+            # the studio photo: FLUX draws the face from the close-up; its own face is kept when verified (a pasted face
+            # from a small or blurry photo looked smeared with a seam at the mouth, 2026-12-24)
+            gen, ident = person_prep.natural_or_restored(framed, meta, gen)
+        elif pm.get("provider") == "local":         # FLUX keeps the framing: paste the real face back when it aligns
             gen, ident = person_prep.restore_identity(framed, meta, gen)
         else:
             ident = {"restored": False, "reason": "external model"}
         gen = person_prep.restage(gen)
         chk = pose.check_suggestion(original, gen, pid)
         score = (chk.get("identity") or {}).get("score")
-        if studio and chk["usable"] and not (isinstance(score, (int, float)) and score >= STUDIO_MIN_IDENTITY):
+        need = STUDIO_MIN_NATURAL if ident.get("natural") else STUDIO_MIN_IDENTITY
+        if studio and chk["usable"] and not (isinstance(score, (int, float)) and score >= need):
             # every try-on starts from the studio photo: a face that only loosely matches is not good enough
-            chk = {**chk, "usable": False, "why": f"face match {score} below {STUDIO_MIN_IDENTITY} for a studio photo"}
+            chk = {**chk, "usable": False, "why": f"face match {score} below {need} for a studio photo"}
         if max(gen.size) > max_side:
             gen.thumbnail((max_side, max_side), Image.LANCZOS)
         rec = {"id": pid, "label": pose.POSES[pid]["label"], "usable": chk["usable"], "check": chk,
@@ -569,7 +578,10 @@ def _worn_under(img, x: str) -> str:
     return "" if not u or u in ("none", "nothing", "unknown", "skin") or x.lower() in u else u
 
 
-STUDIO_MIN_IDENTITY = 0.75     # SFace; 0.64 on a dark night photo looked like someone else (2026-12-24)
+# a face FLUX drew from the close-up scores lower than a pasted copy of the photo even when it is clearly her
+# (0.46-0.55 on her own sharp studio faces, 2026-12-24); a pasted face must match closely or it looks smeared
+STUDIO_MIN_NATURAL = float(os.environ.get("STUDIO_MIN_NATURAL", "0.45"))
+STUDIO_MIN_IDENTITY = float(os.environ.get("STUDIO_MIN_IDENTITY", "0.75"))   # SFace; 0.64 on a dark night photo looked like someone else (2026-12-24)
 
 EDIT_REFUSED = {
     "strip": "Underwear always stays on in I Styles pictures, so this change can't be made.",

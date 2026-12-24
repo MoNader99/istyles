@@ -133,15 +133,34 @@ def body(m: dict | None, loose_hint: bool = False) -> str:
             "with every garment fitting this real body")
 
 
-def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = False) -> str:
+FACE_REF = ("Image {n} is a close-up of this person's face: draw the face exactly like it, the same eyes, eyebrows, nose, "
+            "lips, jawline and skin, sharp and natural, at the size and angle of the head in image 1")
+
+
+def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = False, face_image: int | None = None,
+                 base_layer: str = "") -> str:
     """The standard base picture of a user: the same face, their true build, plain fitted basics, the studio stage.
     Every try-on starts from it, so a baggy starting photo never makes the body look larger."""
+    # base_layer is the profile's own choice (bra_briefs = a woman, boxers = a man). With no gendered word the model drew
+    # a woman with a man's straight body in men's chinos (2026-12-24): the figure and the basics follow the profile.
     keep = ("Identical face, hairstyle, skin tone and height, with both eyes clearly visible and looking into the camera "
             "and any glasses or sunglasses taken off")
-    clothes = "a plain white fitted crew-neck t-shirt, fitted dark grey straight-leg trousers and plain white sneakers"
+    if base_layer == "bra_briefs":
+        keep += ". She is a woman with her own natural feminine figure: bust, defined waist and hips"
+        top, legs = "a plain white fitted women's crew-neck t-shirt", "high-waisted dark grey women's slim trousers that follow the waist and hips"
+        if head_covering:
+            top, legs = "a plain white fitted women's long-sleeve top to the wrists", "high-waisted dark grey women's straight trousers to the ankles"
+    elif base_layer == "boxers":
+        keep += ". He is a man with his own natural build"
+        top, legs = "a plain white fitted men's crew-neck t-shirt", "dark grey men's slim straight-leg trousers"
+    else:
+        top, legs = "a plain white fitted crew-neck t-shirt", "fitted dark grey straight-leg trousers"
+        if head_covering:
+            top, legs = "a plain white fitted long-sleeve top to the wrists", "fitted dark grey straight-leg trousers to the ankles"
+    clothes = f"{top}, {legs} and plain white sneakers"
     if head_covering:
         keep += ", and the same head covering worn exactly as in image 1, over all of the hair"
-        clothes = ("a plain white fitted long-sleeve top to the wrists, fitted dark grey straight-leg trousers to the "
-                   "ankles and plain white sneakers")
+    if face_image:
+        keep += ". " + FACE_REF.format(n=face_image)
     return compose("Image 1 shows a person. Show this exact same person as a clean studio model photo", keep + ". " + body(m, loose_hint=True),
                    f"Dress them in simple fitted basics: {clothes}. Pose: {pose_words}", PERSON_FRAME)
