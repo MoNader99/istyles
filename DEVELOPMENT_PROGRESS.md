@@ -168,3 +168,22 @@
 - Verified: founders' own photos through `/render/poses` (local only, nothing changed in their accounts); app flow end
   to end on the test account (upload -> studio job -> result, 42 s). Yasmine's night photo is rejected (face 0.37).
 - Tests: AI 137 passed, 1 skipped; API unit 20, e2e 48; tsc clean. One AI test is occasionally flaky under load.
+
+## 2026-12-24 (night): try-on for all six groups, hijab check, paid check (a42fc33, d6cf8a9)
+- Try-on lab (11 fictional people, 6 groups, 15 outfits, real `/render/tryon`): every piece present, builds kept, no
+  extra legs, 16-20 s each. Report: `.local/lab/report/index.html` (local only; steps, studio, try-on, items, paid check).
+- Hijab rule: Qwen3-VL-2B said "hair visible" for every covered hijab (0/28), so every hijabi try-on was blocked and the
+  hijab hint never suggested. Now `pose.hair_shown`: MediaPipe selfie multiclass segmenter (Apache-2.0,
+  `weights/mediapipe/selfie_multiclass_256x256.tflite`, SOURCE/SHA256 recorded) on a head crop, hair/face-skin >= 0.10
+  (covered 0-0.05, hair showing >= 0.17; 41/41). No face found: the vision model's answer stands.
+- Prompt fixes: a dress is the inner layer under a cardigan (the cardigan was called "innermost"); a hijab in the outfit
+  replaces the photo's head covering (the prompt contradicted itself); a child's overall/pinafore gets a plain white tee.
+- Item photos stay flat: the ghost-mannequin variant added tops to skirts, trousers and a tutu.
+- Try-on stays 768x1152: 1024 took ~40 s and faces were not closer (`size` is now a lab parameter).
+- Paid check (Nano Banana, fictional people, $0.24, total $5.37 of $18): item photos faithful; studio photo kept a heavy
+  man's build (face 0.82). Fixed: the paid call now gets the face close-up its prompt names; a paid picture that fails a
+  check is redrawn on the PC (verified: 2 drifted faces -> PC photos, ~50 s). Live app: product photos and studio photos
+  with consent use Nano Banana first (unchanged).
+- `/lab/tryon` (local only): try-on images with the dress-rule verdict, for fictional lab subjects; the app endpoint
+  still never returns a blocked result.
+- Tests: AI 148 passed, 1 skipped.
