@@ -27,6 +27,7 @@ export class AccountController {
       const count = await this.assets.purgeAllForUser(u.id);
       await this.db.$transaction([
         this.db.securityEvent.updateMany({ where: { userId: u.id }, data: { userId: null } }),
+        this.db.couple.deleteMany({ where: { members: { some: { userId: u.id } } } }), // the partner is disconnected
         this.db.user.delete({ where: { id: u.id } }), // cascades every owned table
         this.db.dataDeletionRequest.update({ where: { id: receipt.id }, data: { status: 'COMPLETED', completedAt: new Date(), assetsCount: count } }),
       ]);

@@ -27,6 +27,8 @@ const schema = z.object({
   MAX_UPLOAD_BYTES: z.coerce.number().int().default(15 * 1024 * 1024),
   AUTH_REGISTER_LIMIT_PER_MIN: z.coerce.number().int().default(5),
   AUTH_LOGIN_LIMIT_PER_MIN: z.coerce.number().int().default(10),
+  /** Partner-code attempts per minute (couple dressing): codes must not be guessable by trying. */
+  COUPLE_LINK_LIMIT_PER_MIN: z.coerce.number().int().default(10),
   IMPORT_TEST_ALLOW_HOSTS: z.string().default(''), // comma-separated exact hosts; tests only, never set in dev/prod
 });
 

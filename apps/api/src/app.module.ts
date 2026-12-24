@@ -29,6 +29,7 @@ import { ChangesController, ChangesService } from './changes/changes.js';
 import { AccountController } from './account/account.controller.js';
 import { TodayController } from './today/today.controller.js';
 import { TodayService } from './today/today.service.js';
+import { CoupleController, CoupleService } from './couple/couple.js';
 
 @Module({
   imports: [
@@ -39,10 +40,10 @@ import { TodayService } from './today/today.service.js';
   ],
   controllers: [
     HealthController, AuthController, AssetsController, ProfileController, ConsentController, BillingController,
-    JobsController, WardrobeController, OutfitsController, TryOnController, RecommendationsController, PosesController, ChangesController, AccountController, TodayController,
+    JobsController, WardrobeController, OutfitsController, TryOnController, RecommendationsController, PosesController, ChangesController, AccountController, TodayController, CoupleController,
   ],
   providers: [
-    AuthService, AssetsService, ConsentService, QuotaService, JobsService, WardrobeService, TryOnService, RecommendationsService, PosesService, ChangesService, TodayService,
+    AuthService, AssetsService, ConsentService, QuotaService, JobsService, WardrobeService, TryOnService, RecommendationsService, PosesService, ChangesService, TodayService, CoupleService,
     { provide: StorageDriver, useClass: LocalFsStorageDriver },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

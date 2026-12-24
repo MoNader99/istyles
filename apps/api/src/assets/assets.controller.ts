@@ -47,7 +47,7 @@ export class AssetsController {
   }
 
   /**
-   * Owner-only image bytes. ?w=160|320|480|640|960 returns a WebP thumbnail for lists.
+   * Image bytes for the owner (and, for closet pieces only, the owner's connected partner). ?w=160|320|480|640|960 returns a WebP thumbnail for lists.
    * An asset's bytes never change (a new image is a new asset), so the owner's own app may keep it in its private cache
    * (ETag + immutable); measurement photos are never cached.
    */
@@ -55,7 +55,7 @@ export class AssetsController {
   async content(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query('w') wq: string | undefined,
                 @Req() req: Request, @Res() res: Response) {
     const w = AssetsService.THUMB_WIDTHS.find((x) => String(x) === wq);
-    const meta = await this.assets.getOwned(u.id, id);
+    const meta = await this.assets.getReadable(u.id, id);   // the owner, or their partner for a closet piece
     const cacheable = meta.kind !== 'BODY_PHOTO_MEASUREMENT';
     const etag = `"${meta.sha256.slice(0, 24)}-${w ?? 0}"`;
     const common = {
@@ -68,7 +68,7 @@ export class AssetsController {
       res.status(304).set(common).end();
       return;
     }
-    const { data, mimeType } = await this.assets.readOwnedSized(u.id, id, w);
+    const { data, mimeType } = await this.assets.readOwnedSized(meta.userId, id, w);
     res.set({ ...common, 'Content-Type': mimeType, 'Content-Disposition': 'inline' });
     res.send(data);
   }

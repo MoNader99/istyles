@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { aesDecrypt, aesEncrypt, masterKey, sha256 } from '../common/crypto.js';
 import { StorageDriver } from '../storage/storage.driver.js';
 import { sanitizeImage } from './image-sanitizer.js';
+import { partnerOf } from '../couple/access.js';
 import sharp from 'sharp';
 import { env } from '../config/env.js';
 import type { AssetKind } from '../../generated/prisma/enums.js';
@@ -64,6 +65,21 @@ export class AssetsService {
     const a = await this.db.asset.findFirst({ where: { id, userId, status: 'ACTIVE' } });
     if (!a) throw new NotFoundException('Asset not found');
     return a;
+  }
+
+  /**
+   * The owner, or the owner's connected partner for a closet piece's picture (couple dressing). Body photos, studio
+   * photos, poses and try-ons stay owner-only. Anything else is indistinguishable from missing (404).
+   */
+  async getReadable(viewerId: string, id: string) {
+    const own = await this.db.asset.findFirst({ where: { id, userId: viewerId, status: 'ACTIVE' } });
+    if (own) return own;
+    const a = await this.db.asset.findFirst({ where: { id, status: 'ACTIVE', kind: { in: ['GARMENT_ORIGINAL', 'GARMENT_PROCESSED'] } } });
+    if (a && (await partnerOf(this.db, viewerId)) === a.userId) {
+      const piece = await this.db.wardrobeItem.count({ where: { userId: a.userId, OR: [{ originalAssetId: a.id }, { processedAssetId: a.id }] } });
+      if (piece) return a;
+    }
+    throw new NotFoundException('Asset not found');
   }
 
   async readOwned(userId: string, id: string) {

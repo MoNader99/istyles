@@ -13,6 +13,10 @@ export class BillingController {
   quotaStatus(@CurrentUser() u: AuthUser) {
     return this.quota.status(u.id);
   }
+  @Get('plan')
+  plan(@CurrentUser() u: AuthUser) {
+    return this.quota.plan(u.id);
+  }
   @Get('ai-usage')
   usage(@CurrentUser() u: AuthUser) {
     return this.db.aiUsage.findMany({

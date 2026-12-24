@@ -14,8 +14,8 @@ const CATEGORIES = [
   ['bags', 'Bags'], ['accessories', 'Accessories'], ['activewear', 'Activewear'], ['sleepwear', 'Sleepwear'], ['modestwear', 'Modest wear'],
 ];
 const PLANS = [
-  { code: 'free', name: 'Free', monthlyTryOns: 10, monthlyAiRequests: 100, monthlyGarmentJobs: 200 },
-  { code: 'founder', name: 'Founder (private testing)', monthlyTryOns: 500, monthlyAiRequests: 2000, monthlyGarmentJobs: 2000 },
+  { code: 'free', name: 'Free', monthlyTryOns: 10, monthlyAiRequests: 100, monthlyGarmentJobs: 200, premium: false },
+  { code: 'founder', name: 'Founder (private testing)', monthlyTryOns: 500, monthlyAiRequests: 2000, monthlyGarmentJobs: 2000, premium: true },
 ];
 
 async function main() {

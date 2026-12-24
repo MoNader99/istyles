@@ -22,6 +22,16 @@ export class QuotaService {
     }));
   }
 
+  /** The active plan as the app shows it. premium unlocks premium features (couple dressing). */
+  async plan(userId: string) {
+    const p = await this.activePlan(userId);
+    return { code: p?.code ?? 'none', name: p?.name ?? 'No plan', premium: !!p?.premium };
+  }
+
+  async isPremium(userId: string, tx: Prisma.TransactionClient = this.db) {
+    return !!(await this.activePlan(userId, tx))?.premium;
+  }
+
   /** Charge inside the caller's transaction; jobId unique => one charge per job. */
   async consume(tx: Prisma.TransactionClient, userId: string, kind: CreditKind, jobId: string) {
     // Serialize per user so concurrent requests can't both pass the check.

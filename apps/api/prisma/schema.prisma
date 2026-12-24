@@ -40,6 +40,10 @@ model User {
   credits        CreditLedger[]
   consents       ConsentRecord[]
   securityEvents SecurityEvent[]
+  partnerCode     PartnerCode?
+  coupleMember    CoupleMember?
+  suggestionsFrom PartnerSuggestion[] @relation("SuggestionFrom")
+  suggestionsTo   PartnerSuggestion[] @relation("SuggestionTo")
 }
 
 model Session {
@@ -252,6 +256,7 @@ model FavoriteItem {
 enum OutfitSource {
   MANUAL
   AI_SUGGESTION
+  PARTNER // put together by the user's partner (couple dressing) and accepted by the user
 }
 
 model Outfit {
@@ -415,6 +420,7 @@ model SubscriptionPlan {
   priceMinor         Int               @default(0)
   currency           String            @default("USD") @db.Char(3)
   active             Boolean           @default(true)
+  premium            Boolean           @default(false) // unlocks premium features (couple dressing)
   entitlements       UserEntitlement[]
 }
 
@@ -447,6 +453,64 @@ model CreditLedger {
   user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, kind, createdAt])
+}
+
+// ---------- Couple dressing (premium) ----------
+
+/// A user's private code that a partner types in to connect. A new code makes the old one stop working.
+model PartnerCode {
+  userId    String   @id @db.Uuid
+  code      String   @unique @db.VarChar(16) // normalized: uppercase, no separator
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Two connected partners. One couple per user (CoupleMember.userId is the key); unlinking deletes the couple.
+model Couple {
+  id          String              @id @default(uuid()) @db.Uuid
+  createdAt   DateTime            @default(now())
+  members     CoupleMember[]
+  suggestions PartnerSuggestion[]
+}
+
+model CoupleMember {
+  userId   String   @id @db.Uuid
+  coupleId String   @db.Uuid
+  joinedAt DateTime @default(now())
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  couple   Couple   @relation(fields: [coupleId], references: [id], onDelete: Cascade)
+
+  @@index([coupleId])
+}
+
+enum SuggestionStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+/// An outfit one partner put together for the other, from the recipient's own closet (itemIds).
+/// withItemIds: the sender's own pieces when it is a matching look (what the sender wears with it).
+model PartnerSuggestion {
+  id          String           @id @default(uuid()) @db.Uuid
+  coupleId    String           @db.Uuid
+  fromUserId  String           @db.Uuid
+  toUserId    String           @db.Uuid
+  itemIds     String[]         @db.Uuid
+  withItemIds String[]         @db.Uuid
+  name        String           @db.VarChar(120)
+  occasion    String?          @db.VarChar(60)
+  note        String?          @db.VarChar(280)
+  status      SuggestionStatus @default(PENDING)
+  outfitId    String?          @db.Uuid // the recipient's outfit, once accepted
+  createdAt   DateTime         @default(now())
+  respondedAt DateTime?
+  couple      Couple           @relation(fields: [coupleId], references: [id], onDelete: Cascade)
+  from        User             @relation("SuggestionFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  to          User             @relation("SuggestionTo", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  @@index([toUserId, status, createdAt])
+  @@index([fromUserId, createdAt])
 }
 
 // ---------- Privacy & security ----------
