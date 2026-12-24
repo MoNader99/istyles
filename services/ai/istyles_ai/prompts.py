@@ -103,8 +103,9 @@ BODY_FIELDS = {"heightCm": ("tall", "cm"), "weightKg": ("weight", "kg"), "chestC
                "waistCm": ("waist", "cm"), "hipsCm": ("hips", "cm"), "shoulderCm": ("shoulders", "cm")}
 
 
-def build_word(m: dict) -> str:
-    """A neutral build word from height and weight (BMI bands). Empty without both."""
+def build_word(m: dict, who: str = "") -> str:
+    """A build word from height and weight (BMI bands), in a man's words for a man ("full-figured" on a man drew a
+    belly he does not have, 2026-12-24). Empty without both."""
     try:
         h, w = float(m["heightCm"]) / 100, float(m["weightKg"])
     except (KeyError, TypeError, ValueError):
@@ -112,11 +113,14 @@ def build_word(m: dict) -> str:
     if not (1.0 <= h <= 2.6 and 25 <= w <= 400):
         return ""
     bmi = w / (h * h)
-    return ("slender" if bmi < 18.5 else "slim" if bmi < 23 else "average" if bmi < 27
+    band = ("slender" if bmi < 18.5 else "slim" if bmi < 23 else "average" if bmi < 27
             else "full-figured" if bmi < 32 else "plus-size")
+    if who == "man":
+        return {"full-figured": "solid, sturdy", "plus-size": "heavy-set"}.get(band, band)
+    return band
 
 
-def body(m: dict | None, loose_hint: bool = False) -> str:
+def body(m: dict | None, loose_hint: bool = False, who: str = "") -> str:
     """One sentence on the body to draw. With measurements: the build and the numbers. Without: the body as in image 1;
     loose_hint (the studio photo, where the clothes are replaced): read it from the face, neck, wrists and ankles rather
     than from loose fabric. Elsewhere the hint is left out: naming clothing made the model keep a garment (2026-12-24)."""
@@ -126,7 +130,7 @@ def body(m: dict | None, loose_hint: bool = False) -> str:
             return ("Body: the person's real body size and shape as shown by their face, neck, wrists and ankles in image 1; "
                     "loose clothing in image 1 hangs loosely over a body of that size")
         return "Body: exactly the same body size, shape and proportions as in image 1"
-    word = build_word(m)
+    word = build_word(m, who)
     nums = ", ".join(f"{round(m[k])} {BODY_FIELDS[k][1]} {BODY_FIELDS[k][0]}" if k == "heightCm"
                      else f"{BODY_FIELDS[k][0]} {round(m[k])} {BODY_FIELDS[k][1]}" for k in BODY_FIELDS if k in m)
     return (f"Body: a {word + ' build, ' if word else ''}{nums}; draw exactly this body size and these proportions, "
@@ -176,7 +180,7 @@ def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = F
     if face_image:
         keep += ". " + FACE_REF.format(n=face_image).replace(", at the size and angle of the head in image 1", "")
     # a heavy body: "loose clothing hangs over a body of that size" made heavy people slimmer (2026-12-24)
-    shape = (body(m, loose_hint=True) if not physique.heavy(build or {}, m, who) or m else
+    shape = (body(m, loose_hint=True, who=who) if not physique.heavy(build or {}, m, who) or m else
              "Body: exactly the same heavy body size, weight and shape as in image 1, under the loose clothes")
     figure = physique.words(who, build or {}, m)
     if figure:

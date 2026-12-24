@@ -39,7 +39,8 @@ FIGURE = {
         "slim": "his own slim masculine build: a lean chest, slim arms and legs and a flat stomach",
         "average": "his own average masculine build: a natural chest, average arms and legs",
         "athletic": "his own athletic muscular build: broad shoulders, a defined chest and muscular arms",
-        "curvy": "his own stocky masculine build: a solid chest, thick arms and legs and a thick waist",
+        "curvy": "his own solid, sturdy masculine build: a broad solid chest, strong arms and legs and a slightly "
+                 "thick waist",
         "plus-size": "his own heavy plus-size build, exactly as heavy as in image 1: a big round belly, a broad heavy "
                      "chest, thick arms, thick legs and a full face and neck",
     },
@@ -81,13 +82,13 @@ def read(img) -> dict:
 
 
 def from_measurements(m: dict | None, who: str) -> str | None:
-    """A build class from height and weight (BMI) when the user gave both; children are left to the photo."""
-    from .prompts import BODY_FIELDS
-    m = {k: v for k, v in (m or {}).items() if k in BODY_FIELDS and isinstance(v, (int, float)) and v > 0}
-    if who in ("boy", "girl", "child") or not (m.get("heightCm") and m.get("weightKg")):
+    """The build class from height and weight, on the same BMI bands as prompts.build_word (one scale: two
+    different words in one prompt, "slim" and "average", disagreed, 2026-12-24); children are left to the photo."""
+    from .prompts import build_word
+    if who in ("boy", "girl", "child"):
         return None
-    bmi = m["weightKg"] / (m["heightCm"] / 100) ** 2
-    return "slim" if bmi < 19.5 else "average" if bmi < 25 else "curvy" if bmi < 29 else "plus-size"
+    return {"slender": "slim", "slim": "slim", "average": "average", "full-figured": "curvy",
+            "plus-size": "plus-size"}.get(build_word(m or {}))
 
 
 def heavy(b: dict, m: dict | None = None, who: str = "") -> bool:

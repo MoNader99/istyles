@@ -62,8 +62,8 @@ def test_studio_figure_follows_the_profile():
     w = prompts.studio_model("standing", {"heightCm": 165, "weightKg": 60}, face_image=2, who="woman")
     # the subject says woman first and the figure sits in the body sentence (a late "feminine figure" still gave a man's torso)
     assert w.startswith("Image 1 shows a woman. Show this exact same woman") and "Dress her" in w
-    # her own build (measurements: BMI 22), not one figure for every woman
-    assert "her own natural feminine figure" in w and "women's skinny jeans" in w and "long legs" in w and "85 mm" in w
+    # her own build (measurements: BMI 22, "slim" on the one BMI scale), not one figure for every woman
+    assert "a slim build" in w and "her own slim feminine figure" in w and "natural feminine" not in w and "women's skinny jeans" in w and "long legs" in w and "85 mm" in w
     # no body-type stereotype: the person's own shoulders are kept
     assert "shoulders narrower than the hips" not in w
     assert "Image 2 is a close-up" in w and "men's" not in w.replace("women's", "")
@@ -76,3 +76,12 @@ def test_studio_figure_follows_the_profile():
         assert "young child" in k and "children's" in k and "long legs" not in k
     n = prompts.studio_model("standing", None)
     assert "woman" not in n and " man " not in n and "Dress them" in n
+
+
+def test_a_solid_man_is_not_called_full_figured():
+    m = {"heightCm": 178, "weightKg": 88}                  # BMI 27.8
+    assert prompts.build_word(m) == "full-figured" and prompts.build_word(m, "man") == "solid, sturdy"
+    s = prompts.studio_model("standing", m, who="man")
+    assert "full-figured" not in s and "solid, sturdy" in s and "thick waist" not in s.replace("slightly thick waist", "")
+    assert "plus-size" in prompts.build_word({"heightCm": 170, "weightKg": 100}, "woman")
+    assert prompts.build_word({"heightCm": 170, "weightKg": 100}, "man") == "heavy-set"

@@ -603,6 +603,8 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             "rejected": [{k: r.get(k) for k in ("id", "label", "why", "check", "provider", "tried")} for r in results if not r["usable"]],
             "photo_pose": {k: orig_pose.get(k) for k in ("facing", "arms")} if orig_pose.get("found") else None,
             "seconds": round(time.time() - t0, 1)}
+    if studio:   # what the studio photo was drawn from (no measurements in it): the build read and the leg stretch
+        body["studio"] = {"build": build, "who": dress.who, "legs_stretched": (meta.get("legs_fix") or {}).get("stretched", 1.0)}
     if body["poses"]:
         cache.RESULTS.put(rkey, body)
     return {**body, "cached": False}
