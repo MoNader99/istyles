@@ -149,3 +149,22 @@
 - Try-on: `RENDER_SEEDS=1` + `retry=true`. Measured live: 37.6 s end to end (8 earlier runs: seed 1 always passed every check).
 - Poses: an offline PC worker returns 503 (refunded, retryable), never "pose not possible". Job claim/reaper SQL in UTC.
 - After a Mac restart, start: `scripts/db.sh start`, `scripts/ai.sh start`, the API, and the PC gateway (`/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 services/ai/pc_worker/lan_gateway.py`).
+
+## 2026-12-24 (evening): studio photo quality: native 1024, each person's own build, extra-leg check (d86a108..2ff6618)
+- Lab (`services/ai/lab`, local only, fictional SCENARIO-* people and items): 25 people (men, women, hijabi women,
+  boys, girls, hijabi girls; slim to plus-size), 75 phone-style photos, 21 garments; metrics: SFace identity, face
+  detail, hip height/height, body width, legs counted. `PYTHONPATH=. .venv/bin/python -m lab.exp_studio <config> ...`.
+- Studio photo is drawn at 1024x1536 (face detail 1214 vs 476 with the old 768 + 2x upscale). Children keep their age
+  (who/age wording). Women's and men's poses differ; feet flat (a bent knee kicked a leg up; weight on one leg gave a
+  third leg).
+- Build per person (`physique.py`): the fixed figure per sex is gone. Qwen3-VL-2B answers "overweight?" reliably
+  (6/6 plus-size, 0 false alarms); its 5-way build answer was "average" for nearly everyone, so only that is used.
+  Measurements win (one BMI scale with `prompts.build_word`; a man at BMI 27-32 is "solid, sturdy"). A heavy body is
+  never slimmed (no leg stretch, no loose-clothes hint). Build/width rank agreement: adults 0.64 -> 0.79, all 0.37 -> 0.68.
+- `pose.legs_seen`: 3+ legs rejects a studio/pose picture; try-on draws one more version. 1/74 caught, 0 false alarms.
+- Child profile (`Profile.child`, migration 20261224170000, backup `.local/backups/pre-child-202612241652.dump`): always
+  fully dressed, revealing items/requests refused before any image, never sent externally; suggested from the photo.
+- PC worker: QuickEdit is switched off at start (a click in its console froze it 16:37-16:59); lab LoRA training jobs.
+- Verified: founders' own photos through `/render/poses` (local only, nothing changed in their accounts); app flow end
+  to end on the test account (upload -> studio job -> result, 42 s). Yasmine's night photo is rejected (face 0.37).
+- Tests: AI 137 passed, 1 skipped; API unit 20, e2e 48; tsc clean. One AI test is occasionally flaky under load.
