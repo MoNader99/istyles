@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { ScrollView, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -8,6 +9,7 @@ import { STUDIO, radius, space, tileFor, useTheme } from '../../../ui/theme';
 import { ResultActions, ResultBadge } from '../../../features/tryon/result-actions';
 import { titleFor, whenFor } from '../../../features/tryon/format';
 import { ACTIVE, ARCHIVED, useManageTryOn } from '../../../features/tryon/manage';
+import { TryOnChangeBox, TryOnVersions } from '../../../features/tryon/change-box';
 
 /** One try-on: the picture large, what was worn under it, then save or delete. */
 export default function TryOnDetail() {
@@ -21,7 +23,9 @@ export default function TryOnDetail() {
   const arch = useQuery({ queryKey: ARCHIVED, queryFn: ai.archived, enabled: !!list.data && !inActive });
   const e = inActive ?? arch.data?.find((x) => x.id === id);
   const loading = list.isLoading || (arch.isLoading && arch.fetchStatus !== 'idle');
-  const res = e?.results[0];
+  const qc = useQueryClient();
+  const [sel, setSel] = useState<string>();
+  const res = e?.results.find((r) => r.id === sel) ?? e?.results.at(-1);
   const g = gutterFor(m.full);
   const cw = Math.min(capWidth(m.full) - g * 2, 620);
 
@@ -54,7 +58,11 @@ export default function TryOnDetail() {
                 </Pressy>
               ))}
             </ScrollView>
-            {res && <ResultActions res={res} />}
+            {res && <>
+              <TryOnVersions results={e.results} value={res.id} onChange={setSel} />
+              {!e.archivedAt && <TryOnChangeBox resultId={res.id} onChanged={async () => { await qc.refetchQueries({ queryKey: ACTIVE }); setSel(undefined); }} />}
+              <ResultActions res={res} />
+            </>}
           </>}
         </View>
       </Screen>

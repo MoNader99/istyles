@@ -34,5 +34,8 @@ export function useTryOn() {
     } catch (e) { haptic.warn(); setError(e); } finally { setBusy(false); }
   };
 
-  return { run, busy, since, pieces, result, error, notShown, reset: () => { setResult(undefined); setError(undefined); setNotShown([]); } };
+  /** Fetch the try-on again (a picture change adds a result to it). */
+  const refresh = async () => { if (result) setResult(await ai.getTryOn(result.id)); };
+
+  return { run, refresh, busy, since, pieces, result, error, notShown, reset: () => { setResult(undefined); setError(undefined); setNotShown([]); } };
 }

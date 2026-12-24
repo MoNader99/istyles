@@ -11,6 +11,7 @@ import { STUDIO, space, tileFor, useTheme } from '../../../ui/theme';
 import { Dressing } from '../../../features/tryon/dressing';
 import { PersonRow } from '../../../features/tryon/person-row';
 import { ResultActions, ResultBadge } from '../../../features/tryon/result-actions';
+import { TryOnChangeBox, TryOnVersions } from '../../../features/tryon/change-box';
 import { useTryOn } from '../../../features/tryon/use-try-on';
 
 /**
@@ -48,7 +49,9 @@ export default function TryOn() {
   const outfitIds = outfit?.items.map((x) => x.wardrobeItemId).filter((id) => readyIds.has(id)) ?? [];
   const chosen = mode === 'outfit' ? outfitIds : garment ? [garment] : [];
   const piece = ready.find((i) => i.id === garment);
-  const res = tryOn.result?.results[0];
+  const [sel, setSel] = useState<string>();
+  // the picture shown: the one picked under it, else the newest (a change is added after the original)
+  const res = tryOn.result?.results.find((r) => r.id === sel) ?? tryOn.result?.results.at(-1);
   const showResult = !!res && !original;
 
   const g = gutterFor(m.full);
@@ -114,6 +117,10 @@ export default function TryOn() {
         {!person ? 'Add a photo of you to start.' : mode === 'outfit' ? 'Choose an outfit below.' : 'Choose a piece below.'}</Txt>}
       <Err error={tryOn.error} />
       {tryOn.notShown.length > 0 && (tryOn.busy || tryOn.result) && <Txt v="footnote" color={t.text2} testID="tryon-not-shown">Not in this try-on: {tryOn.notShown.join(', ')}</Txt>}
+      {res && !tryOn.busy && <>
+        <TryOnVersions results={tryOn.result!.results} value={res.id} onChange={(id) => { setSel(id); setOriginal(false); }} />
+        <TryOnChangeBox resultId={res.id} onChanged={async () => { await tryOn.refresh(); setSel(undefined); setOriginal(false); }} />
+      </>}
       {res && !tryOn.busy && <ResultActions res={res} original={original} onToggleOriginal={() => setOriginal((x) => !x)} />}
     </View>
   );

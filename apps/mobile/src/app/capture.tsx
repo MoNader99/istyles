@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { captureResult } from '../core/capture-result';
 import { pickFromGallery } from '../core/picker';
-import { profile, type Picked } from '../core/services';
+import { poses, profile, type Picked } from '../core/services';
 import { studioPending } from '../features/studio-pending';
 import { Btn, Display, Err, Icon, IconBtn, PersonImage, Pressy, Spinner, Txt, haptic, ease, rise, type SymbolName } from '../ui/kit';
 import { STUDIO, space, useTheme } from '../ui/theme';
@@ -72,6 +72,7 @@ export default function Capture() {
   const [studio, setStudio] = useState<Studio>({ state: 'none' });
   const live = useRef(true);
   const studioJob = useRef<string>(undefined);
+  const upload = useRef<string>(undefined);   // the photo as taken (kept private; usable instead of the studio photo)
   useEffect(() => () => { live.current = false; }, []);
   const cam = useRef<CameraView>(null);
   const tick = useRef<ReturnType<typeof setInterval>>(undefined);
@@ -111,6 +112,7 @@ export default function Capture() {
     try {
       const a = await profile.uploadBodyPhoto(p, 'tryon');
       await qc.invalidateQueries({ queryKey: ['bodyPhotos'] });
+      upload.current = a.id;
       if (a.studioJobId) void makeStudio(a.id, a.studioJobId);
       let r: { available: boolean; issues: string[]; advice: string[] } = { available: false, issues: [], advice: [] };
       try { r = await profile.checkPhoto(a.id); } catch { /* not consented yet, or checker offline */ }
@@ -146,12 +148,18 @@ export default function Capture() {
 
   const retake = async () => {
     const id = check.assetId;
-    setShot(undefined); setCheck({ state: 'idle', issues: [], advice: [] }); setError(undefined); setStudio({ state: 'none' }); studioJob.current = undefined;
+    setShot(undefined); setCheck({ state: 'idle', issues: [], advice: [] }); setError(undefined); setStudio({ state: 'none' }); studioJob.current = undefined; upload.current = undefined;
     setPhase(kind === 'person' && !perm?.granted ? 'intro' : 'camera');
     if (id) { await profile.deleteAsset(id).catch(() => undefined); await qc.invalidateQueries({ queryKey: ['bodyPhotos'] }); }
   };
-  const use = () => {
-    if (kind === 'person' && check.assetId) captureResult.emit({ kind: 'person', assetId: check.assetId });
+  /** Ask the home PC for a studio photo again (none was started, or the last one wasn't possible). */
+  const restudio = async () => {
+    if (!upload.current) return;
+    try { const r = await poses.studio(upload.current); void makeStudio(upload.current, r.jobId); } catch (e) { setError(e); }
+  };
+  const use = (original?: boolean) => {
+    const id = original ? upload.current : check.assetId;
+    if (kind === 'person' && id) captureResult.emit({ kind: 'person', assetId: id });
     if (kind === 'garment' && shot) captureResult.emit({ kind: 'garment', picked: shot });
     haptic.success(); router.back();
   };
@@ -299,15 +307,19 @@ export default function Capture() {
             {!check.available && <Txt v="subhead" color={t.text2}>The photo check is offline right now. If you followed the tips, you’re good to go.</Txt>}
             {studio.state === 'making' && <Txt v="footnote" color={t.text2}>We’re turning it into a studio photo of you on your home PC. It takes under a minute.</Txt>}
             {studio.state === 'done' && <Txt v="footnote" color={t.text2}>Your studio photo is ready. Try-ons will use it; your original stays private.</Txt>}
-            {studio.state === 'failed' && <Txt v="footnote" color={t.text2}>A studio photo wasn’t possible this time, so try-ons will use your photo as it is.</Txt>}
+            {studio.state === 'failed' && <Txt v="footnote" color={t.text2}>A studio photo wasn’t possible this time. You can ask again, or use your photo as it is.</Txt>}
+            {kind === 'person' && upload.current && (studio.state === 'failed' || studio.state === 'none') && !checking && (
+              <Btn size="m" icon="sparkles" title="Make a studio photo" onPress={restudio} testID="capture-studio" style={{ alignSelf: 'flex-start' }} />)}
           </Animated.View>)}
 
         <Err error={error} />
         <View style={{ flexDirection: 'row', gap: space.s }}>
           <Btn kind="secondary" title="Retake" icon="arrow.counterclockwise" onPress={retake} style={{ flex: 1 }} testID="capture-retake" />
-          <Btn title={check.advice.length && studio.state !== 'done' ? 'Use anyway' : 'Use photo'} icon="checkmark" onPress={use} busy={studio.state === 'making'} busyTitle="Making…"
+          <Btn title={studio.state === 'done' ? 'Use studio photo' : check.advice.length ? 'Use anyway' : 'Use photo'} icon="checkmark" onPress={() => use()} busy={studio.state === 'making'} busyTitle="Making…"
             disabled={checking || blocked || studio.state === 'making' || (kind === 'person' && !check.assetId)} style={{ flex: 1.4 }} testID="capture-use" />
         </View>
+        {kind === 'person' && upload.current && (studio.state === 'making' || studio.state === 'done') && (
+          <Btn kind="plain" size="m" title="Use my original photo" onPress={() => use(true)} testID="capture-original" style={{ alignSelf: 'center' }} />)}
       </View>
     </ScrollView>
   );

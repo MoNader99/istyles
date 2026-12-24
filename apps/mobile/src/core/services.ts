@@ -96,11 +96,13 @@ export const poses = {
     api<{ jobId: string; deduplicated: boolean }>('/poses', { body: { personAssetId, idempotencyKey, ...(which?.length ? { poses: which } : {}) } }),
   /** Suggestions not kept or discarded yet (they are removed after a day), newest first. */
   waiting: () => api<{ id: string; createdAt: string }[]>('/assets?kind=BODY_POSE_SUGGESTION'),
+  /** (Re)make the AI studio photo from an uploaded photo of you. */
+  studio: (personAssetId: string) => api<{ jobId: string; deduplicated: boolean }>('/poses/studio', { body: { personAssetId } }),
   keep: (assetId: string) => api<{ id: string; kind: string }>(`/poses/${assetId}/keep`, { method: 'POST' }),
   discard: (assetId: string) => api<void>(`/assets/${assetId}`, { method: 'DELETE' }),
 };
 
-export type ChangeKind = 'item' | 'photo';
+export type ChangeKind = 'item' | 'photo' | 'tryon';
 export interface ChangeInfo { used: number; limit: number; remaining: number; tip: string | null }
 /** "Change this picture": a limited number of AI edits per product photo or AI studio photo. */
 export const changes = {

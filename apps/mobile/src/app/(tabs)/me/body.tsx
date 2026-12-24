@@ -10,7 +10,7 @@ import { fonts, space, type, useTheme } from '../../../ui/theme';
 
 const FIELDS = [['heightCm', 'Height', 'cm'], ['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['inseamCm', 'Inseam', 'cm'], ['shoulderCm', 'Shoulders', 'cm']] as const;
 
-/** Your photos for try-on (add, delete) and, optionally, your measurements. */
+/** Your photos for try-on (add, delete) and, optionally, your measurements (they shape every picture). */
 export default function Body() {
   const t = useTheme();
   const qc = useQueryClient();
@@ -117,7 +117,7 @@ export default function Body() {
       </Section>
 
       <View style={{ gap: space.m }}>
-        <Section title="Measurements · optional" footer="Used for fit notes later. Never needed for try-on.">
+        <Section title="Measurements · optional" footer="They shape your body in every picture we make: try-ons, poses, studio photos and changes. They stay on this Mac.">
           {FIELDS.map(([k, l, unit]) => (
             <ListRow key={k} title={l} right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <TextInput value={vals[k] ?? ''} onChangeText={(v) => { setSavedAt(0); setVals({ ...vals, [k]: v.replace(/[^0-9.]/g, '') }); }} keyboardType="decimal-pad" placeholder="—" placeholderTextColor={t.text3}

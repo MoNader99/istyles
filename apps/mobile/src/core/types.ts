@@ -12,7 +12,7 @@ export interface ImportPreview {
   supported: boolean; sourceUrlId: string; reason?: string; fallback?: 'image_upload'; name?: string; brand?: string; category?: string;
   priceMinor?: number; currency?: string; imageUrls?: string[]; variants?: { id: string; name?: string; color?: string; size?: string; imageUrls: string[] }[];
 }
-export interface TryOnResult { id: string; assetId: string; isMock: boolean; disclaimer: string; provider: string }
+export interface TryOnResult { id: string; assetId: string; isMock: boolean; disclaimer: string; provider: string; editOfId?: string | null; instruction?: string | null }
 export interface TryOnRequest { id: string; status: 'PENDING' | 'COMPLETED' | 'FAILED'; results: TryOnResult[] }
 export interface Piece { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null; category?: Category | null }
 /** One entry of the try-on history: the request, its results and the pieces that were tried on. */

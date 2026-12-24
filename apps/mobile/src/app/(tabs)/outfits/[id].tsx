@@ -11,6 +11,7 @@ import { Dressing } from '../../../features/tryon/dressing';
 import { PersonRow } from '../../../features/tryon/person-row';
 import { ResultActions, ResultBadge } from '../../../features/tryon/result-actions';
 import { useTryOn } from '../../../features/tryon/use-try-on';
+import { TryOnChangeBox, TryOnVersions } from '../../../features/tryon/change-box';
 
 const cap = (s?: string | null) => (s ? s[0].toUpperCase() + s.slice(1) : '');
 
@@ -33,7 +34,8 @@ export default function OutfitDetail() {
   useEffect(() => {
     if (want && person && o) { setWant(false); void tryOn.run(person, o.items.map((x) => x.wardrobeItemId), o.id); }
   }, [want, person, o]); // eslint-disable-line react-hooks/exhaustive-deps
-  const res = tryOn.result?.results[0];
+  const [sel, setSel] = useState<string>();
+  const res = tryOn.result?.results.find((r) => r.id === sel) ?? tryOn.result?.results.at(-1);
   const consented = !!consents.data?.BODY_PHOTO_PROCESSING_LOCAL?.granted;
 
   const g = gutterFor(m.full);
@@ -78,6 +80,10 @@ export default function OutfitDetail() {
               </View>
               <Err error={tryOn.error} />
               {tryOn.notShown.length > 0 && (tryOn.busy || tryOn.result) && <Txt v="footnote" color={t.text2} testID="tryon-not-shown">Not in this try-on: {tryOn.notShown.join(', ')}</Txt>}
+              {res && !tryOn.busy && <>
+                <TryOnVersions results={tryOn.result!.results} value={res.id} onChange={(id) => { setSel(id); setOriginal(false); }} />
+                <TryOnChangeBox resultId={res.id} onChanged={async () => { await tryOn.refresh(); setSel(undefined); setOriginal(false); }} />
+              </>}
               {res && !tryOn.busy && <ResultActions res={res} original={original} onToggleOriginal={() => setOriginal((x) => !x)} />}
               <PersonRow value={person} onChange={(p) => { setPerson(p); tryOn.reset(); }} bleed={two ? 0 : g} />
               {!tryOn.busy && <Btn title={res ? 'Try again with this photo' : 'Try the outfit on'} icon="sparkles" kind={res ? 'secondary' : 'primary'} testID="outfit-tryon-go"
