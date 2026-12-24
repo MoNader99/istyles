@@ -84,12 +84,12 @@ describe('RenderTryOnProvider', () => {
       expect(err).toBeInstanceOf(Error);
       expect((err as Error).constructor.name).toBe('PermanentJobError');
       expect((err as Error).message).toBe("This outfit can't be shown on your photo.");
-      expect(body).toContain('{"base_layer":"bra_briefs","hijab":true}');
+      expect(body).toContain('{"base_layer":"bra_briefs","hijab":true,"child":false}');
       expect(body).toContain('"details":"spaghetti straps, mini length"');
       status = 422;
       const none = await new RenderTryOnProvider().tryOn({ ...input, rules: undefined }, AbortSignal.timeout(5000)).catch(() => null);
       expect(none).toBeNull();
-      expect(body).toContain('{"base_layer":"","hijab":false}');       // no rules: plain defaults, never missing
+      expect(body).toContain('{"base_layer":"","hijab":false,"child":false}');       // no rules: plain defaults, never missing
     } finally {
       fake.close();
       if (prev === undefined) delete process.env.LOCAL_AI_URL; else process.env.LOCAL_AI_URL = prev;

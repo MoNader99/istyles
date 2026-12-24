@@ -23,9 +23,9 @@ describe('studio model photo on upload', () => {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify(mode === 'ok'
           ? { poses: [{ id: 'front_relaxed', label: 'Straight on', image_b64: img, provider: 'local' },
-                      { id: 'hands_in_pockets', label: 'Hands in pockets', image_b64: img, provider: 'local', model: 'flux', check: { identity: { score: 0.9 } } }],
+                      { id: 'studio', label: 'Studio photo', image_b64: img, provider: 'local', model: 'flux', check: { identity: { score: 0.9 } } }],
               rejected: [] }
-          : { poses: [], rejected: [{ id: 'hands_in_pockets' }, { id: 'front_relaxed' }] }));
+          : { poses: [], rejected: [{ id: 'studio' }, { id: 'front_relaxed' }] }));
       });
     });
     await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
@@ -60,9 +60,9 @@ describe('studio model photo on upload', () => {
     expect(job.status).toBe('SUCCEEDED');
     const req = seen.at(-1)!;
     expect(req).toMatch(/^POST \/render\/poses/);
-    expect(req).toMatch(/name="poses"\r\n\r\nhands_in_pockets\r\n/);              // first choice passed: no fallback render
+    expect(req).toMatch(/name="poses"\r\n\r\nstudio\r\n/);              // first choice passed: no fallback render
     expect(req).toMatch(/name="external_consent"\r\n\r\nfalse\r\n/);   // local only without external-AI consent
-    expect(job.result).toMatchObject({ originalAssetId: up.id, pose: 'hands_in_pockets', identityScore: 0.9 });
+    expect(job.result).toMatchObject({ originalAssetId: up.id, pose: 'studio', identityScore: 0.9 });
     const studio = job.result.studioAssetId as string;
 
     const list = await tryonPhotos(a.token);
@@ -87,10 +87,10 @@ describe('studio model photo on upload', () => {
     const up = await upload(a.token, 30);
     const before = seen.length;
     await jobs.tick();
-    expect(seen.slice(before).map((x) => /name="poses"\r\n\r\n(\w+)/.exec(x)?.[1])).toEqual(['hands_in_pockets']);   // one request per photo, no automatic second pose
+    expect(seen.slice(before).map((x) => /name="poses"\r\n\r\n(\w+)/.exec(x)?.[1])).toEqual(['studio']);   // one request per photo, no automatic second pose
     const job = (await t.http().get(`/v1/jobs/${up.studioJobId}`).set(auth(a.token)).expect(200)).body;
     expect(job.status).toBe('SUCCEEDED');
-    expect(job.result).toMatchObject({ studioAssetId: null, originalAssetId: up.id, rejected: ['hands_in_pockets'] });
+    expect(job.result).toMatchObject({ studioAssetId: null, originalAssetId: up.id, rejected: ['studio'] });
     expect((await tryonPhotos(a.token)).map((x) => x.id)).toEqual([up.id]);
     // a retry after a finished job is a new attempt with another seed (a finished job is never reused)
     const again = (await t.http().post('/v1/poses/studio').set(auth(a.token)).send({ personAssetId: up.id }).expect(201)).body;

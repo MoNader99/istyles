@@ -113,7 +113,7 @@ describe('picture changes (user-asked, one request each, limited per picture by 
       const n = seen.length;
       await jobs.tick();
       expect(field(seen[n], 'kind')).toBe('person');
-      expect(field(seen[n], 'rules')).toBe('{"base_layer":"bra_briefs","hijab":true}');
+      expect(field(seen[n], 'rules')).toBe('{"base_layer":"bra_briefs","hijab":true,"child":false}');
       const j = (await t.http().get(`/v1/jobs/${r.jobId}`).set(auth(a.token)).expect(200)).body;
       expect(j.status).toBe('SUCCEEDED');
       const made = await t.db.asset.findUniqueOrThrow({ where: { id: j.result.assetId } });

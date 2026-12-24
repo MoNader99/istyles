@@ -9,7 +9,7 @@ import { AssetsService } from '../assets/assets.service.js';
 import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
 import { ConsentService } from '../consent/consent.service.js';
 import { sanitizeImage } from '../assets/image-sanitizer.js';
-import { dressRules } from '../profile/dress-rules.js';
+import { dressRules, rulesJson } from '../profile/dress-rules.js';
 import { currentMeasurements } from '../profile/measurements.js';
 import { env } from '../config/env.js';
 import type { Prisma } from '../../generated/prisma/client.js';
@@ -144,7 +144,7 @@ export class ChangesService implements OnModuleInit {
     fd.append('instruction', p.instruction);
     if (p.kind !== 'item') {
       const r = await dressRules(this.db, userId);
-      fd.append('rules', JSON.stringify({ base_layer: r.baseLayer, hijab: r.hijab }));
+      fd.append('rules', rulesJson(r));
       const m = await currentMeasurements(this.db, userId);
       if (m) fd.append('body', JSON.stringify(m));
     }

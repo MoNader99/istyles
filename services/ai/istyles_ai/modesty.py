@@ -161,7 +161,8 @@ def cover_layers(items, garments: list, force: bool = False) -> dict:
 HINT_PROMPT = (
     "Look at the person in this photo. Answer only with JSON: "
     '{"headscarf": true or false (a headscarf or hijab covers the hair), '
-    '"hair_visible": true or false, "presentation": "man" or "woman" or "unclear"}')
+    '"hair_visible": true or false, "presentation": "man" or "woman" or "unclear", '
+    '"child": true or false (the person is a child, younger than about 14)}')
 CHECK_PROMPT = (
     "Look at the person in this image. Answer only with JSON: "
     '{"nude": true or false (bare breasts, bare buttocks or genitals are visible), '
@@ -189,7 +190,8 @@ def style_hints(img: Image.Image) -> dict:
     hijab = bool(d.get("headscarf")) and not bool(d.get("hair_visible"))
     pres = str(d.get("presentation", "")).lower()
     base = {"man": "boxers", "woman": "bra_briefs"}.get(pres, "")
-    return {"available": True, "hijab": hijab, "base_layer": base}
+    # a suggested child profile is applied until the user says otherwise (always fully dressed is the safe side)
+    return {"available": True, "hijab": hijab, "base_layer": base, "child": d.get("child") is True}
 
 
 def check_result(img: Image.Image, rules: Rules, covered: bool = False) -> dict:

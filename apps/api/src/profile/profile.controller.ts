@@ -23,6 +23,8 @@ const ProfileUpdate = z.object({
   /** Try-on dress rules the user confirms (suggested from their photo in profile.styleHints). */
   baseLayer: z.enum(['boxers', 'bra_briefs']).nullable().optional(),
   hijab: z.boolean().nullable().optional(),
+  /** A child's profile: always fully dressed (services/ai modesty rule 4). */
+  child: z.boolean().nullable().optional(),
 }).strict();
 
 const tag = z.string().trim().min(1).max(40);

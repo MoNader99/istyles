@@ -3,6 +3,7 @@ import { LocalAiProvider } from './local.provider.js';
 import type { ProviderMeta, TryOnInput } from './provider.js';
 import { env } from '../config/env.js';
 import { PermanentJobError } from '../jobs/jobs.service.js';
+import { rulesJson } from '../profile/dress-rules.js';
 
 type Slot = 'base' | 'mid' | 'outer' | 'bottom' | 'full' | 'shoes' | 'accessory';
 type Garment = TryOnInput['garments'][number];
@@ -77,7 +78,7 @@ export class RenderTryOnProvider extends LocalAiProvider {
     fd.append('max_side', '1536');
     fd.append('garment_side', '512');   // quality first: sharper garment and face references (measured 2026-12-23)
     fd.append('person_side', '1024');
-    fd.append('rules', JSON.stringify({ base_layer: input.rules?.baseLayer ?? '', hijab: input.rules?.hijab ?? false }));
+    fd.append('rules', rulesJson(input.rules));
     if (input.measurements) fd.append('body', JSON.stringify(input.measurements)); // the real build, local GPU only
     fd.append('retry', 'true');          // one version (~35 s); a second only when the first fails a check
     const r = await fetch(`${env().LOCAL_AI_URL}/render/tryon`, { method: 'POST', body: fd, signal });

@@ -10,7 +10,7 @@ import { JobsService, PermanentJobError } from '../jobs/jobs.service.js';
 import { ConsentService } from '../consent/consent.service.js';
 import { sanitizeImage } from '../assets/image-sanitizer.js';
 import { env } from '../config/env.js';
-import { dressRules } from '../profile/dress-rules.js';
+import { dressRules, rulesJson } from '../profile/dress-rules.js';
 import { currentMeasurements } from '../profile/measurements.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 
@@ -41,7 +41,7 @@ function whyRejected(x?: AiRejected): string {
 interface AiPose { id: string; label: string; image_b64?: string; provider?: string; model?: string; check?: { identity?: { score?: number } } }
 
 /** The studio look: ONE request per photo (no automatic second pose); the user can ask for a change instead. */
-const STUDIO_POSES = ['hands_in_pockets'] as const;
+const STUDIO_POSES = ['studio'] as const;   // services/ai pose.STUDIO: each profile's own standard studio pose
 const AI_TIMEOUT_MS = 540_000;      // 4-5 poses on the home GPU (~70 s measured) with room for a cold model load
 const KEEP_UNSAVED_MS = 24 * 3600_000;
 
@@ -112,7 +112,7 @@ export class PosesService implements OnModuleInit {
       const fd = new FormData();
       // the standard base picture: same face, true build (measurements), plain fitted basics
       fd.append('studio', 'true');
-      fd.append('rules', JSON.stringify({ base_layer: rules.baseLayer, hijab: rules.hijab }));
+      fd.append('rules', rulesJson(rules));
       if (m) fd.append('body', JSON.stringify(m));
       fd.append('person', new Blob([new Uint8Array(person.data)]), 'person.jpg');
       fd.append('poses', pid);
@@ -179,7 +179,7 @@ export class PosesService implements OnModuleInit {
     const m = await currentMeasurements(this.db, userId);
     if (m) fd.append('body', JSON.stringify(m));
     const rules = await dressRules(this.db, userId);   // women and men get their own poses
-    fd.append('rules', JSON.stringify({ base_layer: rules.baseLayer, hijab: rules.hijab }));
+    fd.append('rules', rulesJson(rules));
     const t = AbortSignal.timeout(AI_TIMEOUT_MS);
     const t0 = Date.now();
     const r = await fetch(`${env().LOCAL_AI_URL}/render/poses`, { method: 'POST', body: fd, signal: AbortSignal.any([signal, t]) });

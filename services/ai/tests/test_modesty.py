@@ -86,9 +86,11 @@ def test_check_result(monkeypatch):
 
 def test_style_hints(monkeypatch):
     monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: '{"headscarf": true, "hair_visible": false, "presentation": "woman"}')
-    assert M.style_hints(Image.new("RGB", (8, 8))) == {"available": True, "hijab": True, "base_layer": "bra_briefs"}
+    assert M.style_hints(Image.new("RGB", (8, 8))) == {"available": True, "hijab": True, "base_layer": "bra_briefs", "child": False}
     monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: '{"headscarf": false, "hair_visible": true, "presentation": "unclear"}')
-    assert M.style_hints(Image.new("RGB", (8, 8))) == {"available": True, "hijab": False, "base_layer": ""}
+    assert M.style_hints(Image.new("RGB", (8, 8))) == {"available": True, "hijab": False, "base_layer": "", "child": False}
+    monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: '{"headscarf": true, "hair_visible": false, "presentation": "woman", "child": true}')
+    assert M.style_hints(Image.new("RGB", (8, 8)))["child"] is True
 
 
 # ---------- the endpoint ----------
