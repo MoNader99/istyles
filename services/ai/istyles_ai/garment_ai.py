@@ -20,6 +20,17 @@ PATTERNS = ["solid", "striped", "checked", "printed", "graphic", "textured", "fl
 FORMALITY = ["casual", "smart casual", "formal", "sport", "lounge"]
 WARMTH = ["light", "medium", "warm"]   # how warm the piece is to wear: drives weather-aware suggestions
 CLOSURES = ["buttons", "full zip", "half-zip", "laces", "pull-on", "none"]
+# Shape: how the piece sits on the body (for drawing it on a mannequin). Every key is always present; null when it
+# does not apply to the piece (sleeves of trousers) or the answer was not one of these words (never guessed).
+SHAPE = {
+    "sleeve": ["none", "short", "elbow", "three-quarter", "long"],
+    "length": ["crop", "waist", "hip", "thigh", "knee", "midi", "ankle", "floor"],
+    "fit": ["slim", "regular", "relaxed", "oversized"],
+    "neckline": ["crew", "v", "scoop", "collar", "hood", "turtle", "square", "off-shoulder", "strapless", "halter"],
+    "legs": ["skinny", "straight", "wide", "flare"],
+    "silhouette": ["pencil", "straight", "a-line", "full"],
+    "rise": ["low", "mid", "high"],
+}
 
 PROMPT = (
     "You are a fashion catalogue editor. The photo shows one clothing item or accessory. Describe only that item. "
@@ -38,10 +49,24 @@ PROMPT = (
     '["cream", "brown"];\n'
     f'"pattern": one of {json.dumps(PATTERNS)};\n'
     '"material": your best guess, like "knit", "denim", "cotton twill", "leather", "suede", "fleece";\n'
-    '"details": up to 15 words about visible construction: collar, closures, pockets, length, fit;\n'
     f'"formality": one of {json.dumps(FORMALITY)};\n'
     f'"warmth": how warm it is to wear, one of {json.dumps(WARMTH)} (t-shirts, linen and sandals are "light"; '
-    'coats, wool knits, fleece and boots are "warm").'
+    'coats, wool knits, fleece and boots are "warm");\n'
+    f'"sleeve": one of {json.dumps(SHAPE["sleeve"])} ("none" for sleeveless and strap styles), or null for trousers, '
+    'shorts, skirts, shoes, bags and accessories;\n'
+    f'"length": where the hem or the trouser leg ends on the wearer, one of {json.dumps(SHAPE["length"])} (a bomber '
+    'jacket ending at the belt is "waist", a shirt covering the seat is "hip", a dress just below the knee is "midi", '
+    'a hem touching the shoes is "floor"), or null for shoes, bags and accessories;\n'
+    f'"fit": one of {json.dumps(SHAPE["fit"])}, or null for shoes, bags and accessories;\n'
+    f'"neckline": one of {json.dumps(SHAPE["neckline"])} (shirt collars, polo collars and lapels are "collar"), or '
+    'null for trousers, shorts, skirts, shoes, bags and accessories;\n'
+    f'"legs": for trousers, jeans, shorts and leggings only, one of {json.dumps(SHAPE["legs"])}, else null;\n'
+    f'"silhouette": for skirts and dresses only, one of {json.dumps(SHAPE["silhouette"])}, else null;\n'
+    f'"rise": for trousers, jeans, shorts and skirts only, where the waistband sits, one of {json.dumps(SHAPE["rise"])}, '
+    'else null;\n'
+    # last: the one free-text key. A small model can loop in it ("no pocket, no pocket, ..."); every key before it
+    # is then still complete and kept (parse salvages the finished pairs).
+    '"details": up to 15 words about visible construction: collar, closures, pockets, length, fit.'
 )
 
 
@@ -87,6 +112,70 @@ def _reconcile(out: dict) -> None:
         fix(_HOOD)
 
 
+# Spellings models use for the shape words. Only exact equivalents: "maxi" or "mini" are not mapped (on a child a
+# maxi ends at the ankle, on an adult it can touch the floor), so they come back null.
+_SHAPE_WORDS = {
+    "sleeveless": "none", "no sleeves": "none", "3/4": "three-quarter", "three quarter": "three-quarter",
+    "elbow-length": "elbow", "elbow length": "elbow", "short-sleeve": "short", "short sleeve": "short", "long-sleeve": "long",
+    "long sleeve": "long", "cropped": "crop", "waist-length": "waist", "hip-length": "hip", "knee-length": "knee",
+    "ankle-length": "ankle", "floor-length": "floor", "v-neck": "v", "v neck": "v", "crew neck": "crew", "crew-neck": "crew",
+    "crewneck": "crew", "round": "crew", "round neck": "crew", "scoop neck": "scoop", "square neck": "square",
+    "turtleneck": "turtle", "turtle neck": "turtle", "roll neck": "turtle", "collared": "collar", "shirt collar": "collar",
+    "lapel": "collar", "lapels": "collar", "hooded": "hood", "halter neck": "halter", "off the shoulder": "off-shoulder", "off shoulder": "off-shoulder",
+    "a line": "a-line", "aline": "a-line", "wide-leg": "wide", "wide leg": "wide", "straight-leg": "straight",
+    "straight leg": "straight", "flared": "flare", "high-rise": "high", "high rise": "high", "high-waisted": "high",
+    "high waist": "high", "mid-rise": "mid", "mid rise": "mid", "low-rise": "low", "low rise": "low",
+}
+_SHAPE_KEYS = {  # which shape keys a kind of piece has; the rest are always null
+    "top": {"sleeve", "length", "fit", "neckline"},
+    "dress": {"sleeve", "length", "fit", "neckline", "silhouette"},
+    "bottom": {"length", "fit", "legs", "rise"},
+    "skirt": {"length", "fit", "silhouette", "rise"},
+    "full": {"sleeve", "length", "fit", "neckline", "legs", "rise"},   # overalls, jumpsuits: a top and legs in one
+    "none": set(),
+}
+_KIND_WORDS = [  # first match wins: "dress shoes" are shoes, "skirt" before "dress", "overall dress" is a dress
+    # and "denim overalls" are a full piece, not trousers
+    ("none", r"\b(shoes?|trainers|sneakers|boots?|loafers|sandals|heels|slippers|flats|bag|backpack|handbag|tote|clutch|"
+             r"hat|beanie|scarf|hijab|headscarf|khimar|shayla|belt|socks?|gloves?|jewell?ery|necklace|earrings|"
+             r"watch|sunglasses|perfume)\b"),   # not "cap" or "tie": cap sleeves, tie-front blouses (the category catches caps)
+    ("skirt", r"\b(skirts?|skort|tutu)\b"),
+    ("dress", r"\b(dress\b(?!\s+(?:shirt|trousers|pants|slacks|shorts))|abaya|jilbab|kaftan|gown|pinafore)"),  # not dress trousers
+    ("full", r"\b(overalls?|dungarees?|shortalls?|jumpsuit|playsuit|romper|boiler ?suit|onesie)\b"),
+    ("bottom", r"\b(trousers|jeans|chinos|shorts|joggers|leggings|pants|culottes|sweatpants|slacks)\b"),
+]
+_KIND_BY_CATEGORY = {"tops": "top", "outerwear": "top", "dresses": "dress", "bottoms": "bottom", "shoes": "none",
+                     "bags": "none", "accessories": "none"}
+
+
+def _kind(out: dict) -> str | None:
+    """top / dress / bottom / skirt / full / none (no shape) from the model's own garment words, else its category.
+    None (activewear, sleepwear, modest sets): no rule, the answers stand as given."""
+    words = f"{out.get('type', '')} {out.get('name', '')}".lower()
+    for kind, rx in _KIND_WORDS:
+        if re.search(rx, words):
+            return kind
+    return _KIND_BY_CATEGORY.get(out.get("category", ""))
+
+
+def shape_of(d: dict, out: dict) -> dict:
+    """The 7 shape keys, each one of SHAPE's words or None. Unknown words are None (never the closest word), and a key
+    that does not apply to this kind of piece is None whatever the model said (small models fill every key)."""
+    keys = _SHAPE_KEYS.get(_kind(out) or "", set(SHAPE))
+    res = {}
+    for k, allowed in SHAPE.items():
+        v = d.get(k)
+        v = re.sub(r"\s+", " ", str(v).strip().lower().replace("_", " ")) if isinstance(v, str) else None
+        v = _SHAPE_WORDS.get(v, v)
+        if k == "sleeve" and v == "strapless":   # strapless is a neckline; as a sleeve answer it means no sleeves
+            v = "none"
+        res[k] = v if k in keys and v in allowed else None
+    return res
+
+
+NO_SHAPE = dict.fromkeys(SHAPE)
+
+
 _NOUN_BY_CATEGORY = {"tops": "top", "bottoms": "trousers", "outerwear": "jacket", "shoes": "shoes", "bags": "bag",
                      "dresses": "dress"}
 
@@ -103,18 +192,33 @@ def product_words(d: dict | None) -> str:
     return f"{(d.get('colors') or [''])[0]} {noun}".strip()
 
 
+_PAIR = re.compile(r'"(\w+)"\s*:\s*(null|true|false|-?\d+(?:\.\d+)?|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])\s*[,}]')
+
+
+def _finished_pairs(text: str) -> dict:
+    """The keys of a cut-off JSON answer that were answered in full (a small model looping in a free-text value never
+    closes the object). The unfinished key and everything after it are left out. Needs a name and a category,
+    else {}: too little to describe the item."""
+    i = text.find("{")
+    out = {}
+    for k, v in _PAIR.findall(text[i:] if i >= 0 else ""):
+        try:
+            out.setdefault(k, json.loads(v))
+        except ValueError:
+            continue
+    return out if out.get("name") and out.get("category") else {}
+
+
 def parse(text: str) -> dict | None:
     """Strict reader for the model's JSON: unknown values are dropped, never guessed."""
     if not text:
         return None
     m = re.search(r"\{.*\}", text, re.S)
-    if not m:
-        return None
     try:
-        d = json.loads(m.group(0))
+        d = json.loads(m.group(0)) if m else _finished_pairs(text)
     except ValueError:
-        return None
-    if not isinstance(d, dict):
+        d = _finished_pairs(text)
+    if not isinstance(d, dict) or not d:
         return None
     out = {}
     name = _clean(d.get("name", ""), 60)
@@ -146,6 +250,7 @@ def parse(text: str) -> dict | None:
     w = str(d.get("warmth", "")).strip().lower()
     if w in WARMTH:
         out["warmth"] = w
+    out["shape"] = shape_of(d, out)
     return out
 
 
@@ -173,6 +278,34 @@ def transparent(shot: Image.Image, mask: np.ndarray, pad: float = 0.04) -> Image
     ys, xs = np.where(keep)
     m = int(pad * max(np.ptp(xs), np.ptp(ys)))
     return out.crop((max(0, xs.min() - m), max(0, ys.min() - m), min(shot.width, xs.max() + m + 1), min(shot.height, ys.max() + m + 1)))
+
+
+class NoItem(ValueError):
+    """The photo has no item the segmenter can find."""
+
+
+def cutout_rgba(img: Image.Image) -> tuple[Image.Image, str]:
+    """The item alone on transparency, the same size as the photo (not cropped): alpha is the soft BiRefNet mask.
+    Every piece at least 15% the size of the largest is kept (both shoes of a pair, a two-piece set); specks and
+    stray objects are dropped. The mask is made at the shared working size (same GPU cache entries as analyse and
+    catalogue) and scaled back to the photo. Raises NoItem when nothing is found."""
+    img = img.convert("RGB")
+    work = prepare(img)
+    mask, src = item_mask(work)
+    m = np.asarray(mask, dtype=np.uint8)
+    if work.size != img.size:
+        m = np.asarray(Image.fromarray(m).resize(img.size, Image.BILINEAR))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats((m > 16).astype(np.uint8), 8)   # the soft fringe belongs to its piece
+    if n < 2:
+        raise NoItem("no item found")
+    core = np.bincount(lab[m > 128], minlength=n)                     # solid area of each piece
+    core[0] = 0
+    if core.max() < 0.005 * m.size:
+        raise NoItem("no item found")
+    keep = np.isin(lab, np.flatnonzero(core >= 0.15 * core.max()))
+    out = img.copy()
+    out.putalpha(Image.fromarray(np.where(keep, m, 0).astype(np.uint8)))
+    return out, src
 
 
 def isolate(img: Image.Image, mask: np.ndarray) -> Image.Image:
@@ -225,27 +358,35 @@ def prepare(img: Image.Image) -> Image.Image:
 
 SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["closure", "hood", "name", "category", "type", "colors", "pattern", "material", "details", "formality",
-                 "warmth"],
+    "required": ["closure", "hood", "name", "category", "type", "colors", "pattern", "material", "formality", "warmth",
+                 *SHAPE, "details"],
     "properties": {
         "closure": {"type": "string", "enum": CLOSURES}, "hood": {"type": "boolean"}, "name": {"type": "string"},
         "category": {"type": "string", "enum": CATEGORIES}, "type": {"type": "string"},
         "colors": {"type": "array", "items": {"type": "string"}},
-        "pattern": {"type": "string", "enum": PATTERNS}, "material": {"type": "string"}, "details": {"type": "string"},
+        "pattern": {"type": "string", "enum": PATTERNS}, "material": {"type": "string"},
         "formality": {"type": "string", "enum": FORMALITY}, "warmth": {"type": "string", "enum": WARMTH},
+        **{k: {"anyOf": [{"type": "string", "enum": v}, {"type": "null"}]} for k, v in SHAPE.items()},
+        "details": {"type": "string"},
     },
 }
+DESCRIBE_TOKENS = 400   # the JSON answer with the shape keys; a cut-off answer does not parse and falls through
 SOURCES = {"claude": "Claude {m}", "gemini": "Gemini {m}", "local": "qwen3-vl-2b-instruct (PC GPU)"}
 
 
 def describe_item(item: Image.Image) -> tuple[dict | None, str | None]:
     """The isolated item (cut out on white: no person, no room) -> parsed attributes and who answered.
     Provider order from AI_CLASSIFY; the local Qwen on the PC is the last resort."""
-    text, meta = providers.json_task("classify", PROMPT, SCHEMA, [item], local=lambda: gpu.describe(item, PROMPT),
-                                     max_tokens=400, validate=lambda t: parse(t) is not None)
+    text, meta = providers.json_task("classify", PROMPT, SCHEMA, [item], local=lambda: gpu.describe(item, PROMPT, DESCRIBE_TOKENS),
+                                     max_tokens=DESCRIBE_TOKENS, validate=lambda t: parse(t) is not None)
     if text is None:
         return None, None
-    return parse(text), SOURCES[meta["provider"]].format(m=meta.get("model"))
+    d = parse(text)
+    if d and meta["provider"] == "local":
+        # Qwen3-VL-2B cannot judge length: "floor" for t-shirts, jackets and skirts (8 of 21 lab photos right, the
+        # other shape keys 121 of 126). Unknown is better than wrong: the mannequin then uses its default length.
+        d["shape"]["length"] = None
+    return d, SOURCES[meta["provider"]].format(m=meta.get("model"))
 
 
 def analyze(img: Image.Image) -> dict:
@@ -266,12 +407,12 @@ def analyze(img: Image.Image) -> dict:
         colors = d.get("colors") or [c["name"] for c in measured[:2]]
         conf = 0.85 if "category" in d else 0.6
         return {"name": d.get("name"), "category": d.get("category"), "colors": colors,
-                "pattern": d.get("pattern"), "attributes": attrs, "confidence": conf}
+                "pattern": d.get("pattern"), "attributes": attrs, "confidence": conf, "shape": d.get("shape", NO_SHAPE)}
     # PC offline or unreadable answer: heuristics, clearly marked
     h = garment.analyze_image(item)
     attrs["source"] = "local heuristics (PC offline)"
     return {"name": None, "category": h.get("category"), "colors": [c["name"] for c in measured[:2]] or h.get("colors", []),
-            "pattern": h.get("pattern"), "attributes": attrs, "confidence": 0.35}
+            "pattern": h.get("pattern"), "attributes": attrs, "confidence": 0.35, "shape": dict(NO_SHAPE)}
 
 
 VERIFY_SCHEMA = {

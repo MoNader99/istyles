@@ -187,3 +187,19 @@
 - `/lab/tryon` (local only): try-on images with the dress-rule verdict, for fictional lab subjects; the app endpoint
   still never returns a blocked result.
 - Tests: AI 148 passed, 1 skipped.
+
+## 2026-12-25: garment shape labels and full-size cutout (for the mannequin)
+- `/garment/analyze` also returns `shape` {sleeve, length, fit, neckline, legs, silhouette, rise} from the same
+  classify call (prompt + JSON schema; every key present, null = not applicable or not one of the words). Keys that do
+  not fit the piece (sleeves of trousers, legs of a skirt) are nulled; shoes, bags and head coverings have none. Stored
+  as `WardrobeItem.aiLabels.shape` (the API already keeps the whole analysis; type `GarmentShape` added).
+- Measured on the 21 fictional lab items (labels written by eye first): Gemini 3.5 Flash-Lite (the live classifier;
+  Claude Haiku is out of API credit) 143/147 = 97.3% on product photos and on the original photos; misses are a step
+  off in length and one polo collar read as crew. Local Qwen3-VL-2B: 121/126 without length, length 8/21 ("floor" for
+  t-shirts), so a local answer's length is null.
+- Qwen sometimes looped in "details" until the token limit (the item fell back to heuristics): details is now asked
+  last and a cut-off answer keeps its finished keys (needs name + category).
+- New `POST /garment/cutout`: RGBA PNG at the photo's own size, alpha = soft BiRefNet mask, pieces >= 15% of the largest
+  kept; PC GPU else Mac (`X-Cutout-Source`), 422 when nothing is found. 0.2-1.6 s on the PC up to 12 MP, 0.6 s on the Mac
+  at 768x960.
+- Gemini checks: 85 calls, about $0.09. Tests: AI 166 passed, 1 skipped; API unit 20, e2e 49; tsc clean.

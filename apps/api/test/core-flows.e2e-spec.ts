@@ -370,6 +370,47 @@ describe('core flows', () => {
       }
     });
 
+    it('local provider: the garment shape from the AI service is stored as aiLabels.shape', async () => {
+      const shape = { sleeve: 'long', length: 'waist', fit: 'regular', neckline: 'collar', legs: null, silhouette: null, rise: null };
+      const png = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 20, g: 30, b: 80, alpha: 1 } } }).png().toBuffer();
+      const paths: string[] = [];
+      const fake: Server = createServer((req, res) => {
+        req.resume();
+        req.on('end', () => {
+          paths.push(req.url ?? '');
+          if (req.url === '/garment/analyze') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+              name: 'Navy Bomber Jacket', category: 'outerwear', colors: ['navy'], pattern: 'solid',
+              attributes: { source: 'Gemini gemini-3.5-flash-lite' }, confidence: 0.85, shape,
+            }));
+          } else res.writeHead(200, { 'content-type': 'image/png' }).end(png);
+        });
+      });
+      await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+      const prevUrl = process.env.LOCAL_AI_URL;
+      process.env.LOCAL_AI_URL = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
+      resetEnvForTests();
+      const local = new LocalAiProvider();
+      const ai = t.app.get<AiProvider>(AI_PROVIDER) as AiProvider & { meta: AiProvider['meta'] };
+      const orig = { meta: ai.meta, analyzeGarment: ai.analyzeGarment, catalogImage: ai.catalogImage };
+      Object.assign(ai, { meta: local.meta, analyzeGarment: local.analyzeGarment.bind(local), catalogImage: local.catalogImage.bind(local) });
+      try {
+        const a = await newUser(t.app);
+        const { item } = await addItem(a.token);
+        await jobs.tick();
+        expect(paths).toEqual(['/garment/analyze', '/garment/catalog']);
+        const got = (await t.http().get(`/v1/wardrobe/items/${item.id}`).set(auth(a.token)).expect(200)).body;
+        expect(got.status).toBe('READY');
+        expect(got.aiLabels.shape).toEqual(shape);
+        expect(got.aiLabels).toMatchObject({ category: 'outerwear', provider: 'local', isMock: false });
+      } finally {
+        Object.assign(ai, orig);
+        if (prevUrl === undefined) delete process.env.LOCAL_AI_URL; else process.env.LOCAL_AI_URL = prevUrl;
+        resetEnvForTests();
+        await new Promise((r) => fake.close(r));
+      }
+    });
+
     it('enforces monthly quota', async () => {
       const a = await newUser(t.app);
       await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);

@@ -1,10 +1,22 @@
 /** Replaceable AI provider contract. Every implementation declares whether it is mock and/or external. */
+/** How a piece sits on the body (services/ai garment_ai.SHAPE). Every key is present; null = does not apply to
+ *  this kind of piece (sleeves of trousers) or the model's word was not one of these (never guessed). */
+export interface GarmentShape {
+  sleeve: 'none' | 'short' | 'elbow' | 'three-quarter' | 'long' | null;
+  length: 'crop' | 'waist' | 'hip' | 'thigh' | 'knee' | 'midi' | 'ankle' | 'floor' | null;
+  fit: 'slim' | 'regular' | 'relaxed' | 'oversized' | null;
+  neckline: 'crew' | 'v' | 'scoop' | 'collar' | 'hood' | 'turtle' | 'square' | 'off-shoulder' | 'strapless' | 'halter' | null;
+  legs: 'skinny' | 'straight' | 'wide' | 'flare' | null;
+  silhouette: 'pencil' | 'straight' | 'a-line' | 'full' | null;
+  rise: 'low' | 'mid' | 'high' | null;
+}
 export interface GarmentAnalysis {
   category?: string;
   colors: string[];
   pattern?: string;
   attributes: Record<string, string>;
   confidence: number; // 0..1
+  shape?: GarmentShape; // stored with the rest as WardrobeItem.aiLabels.shape; absent from the mock provider
 }
 export interface WardrobeSnapshotItem {
   id: string;

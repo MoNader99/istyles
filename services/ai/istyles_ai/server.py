@@ -58,6 +58,33 @@ async def analyze(image: UploadFile = File(...)):
     return await _heavy(lambda: garment_ai.analyze(img))
 
 
+@app.post("/garment/cutout")
+async def garment_cutout(image: UploadFile = File(...)):
+    """The item alone on transparency: RGBA PNG, the same size as the photo (not cropped), alpha = the soft BiRefNet
+    mask. PC GPU when online, else BiRefNet on this Mac; X-Cutout-Source says which. 422 when no item is found."""
+    from . import garment_ai
+    try:
+        img = garment.load(await read(image))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "invalid image")
+
+    def work():
+        t = time.time()
+        try:
+            rgba, src = garment_ai.cutout_rgba(img)
+        except garment_ai.NoItem:
+            return None, "", 0.0
+        buf = io.BytesIO()
+        rgba.save(buf, "PNG", compress_level=3)   # level 3: half the encode time of the default (6) for ~13% more bytes (12 MP, measured)
+        return buf.getvalue(), src, time.time() - t
+    png, src, secs = await _heavy(work)
+    if png is None:
+        raise HTTPException(422, "no item found in the photo")
+    return Response(png, media_type="image/png", headers={"X-Cutout-Source": src, "X-Elapsed-S": f"{secs:.2f}"})
+
+
 @app.post("/garment/check-photo")
 async def garment_check_photo(image: UploadFile = File(...)):
     """Local check of a garment photo before analysis: {usable, reasons, retake_advice}."""
