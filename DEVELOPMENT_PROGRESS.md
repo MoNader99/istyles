@@ -202,4 +202,4 @@
 - New `POST /garment/cutout`: RGBA PNG at the photo's own size, alpha = soft BiRefNet mask, pieces >= 15% of the largest
   kept; PC GPU else Mac (`X-Cutout-Source`), 422 when nothing is found. 0.2-1.6 s on the PC up to 12 MP, 0.6 s on the Mac
   at 768x960.
-- Gemini checks: 85 calls, about $0.09. Tests: AI 166 passed, 1 skipped; API unit 20, e2e 49; tsc clean.
+- Gemini checks: about 150 calls, $0.15 (spend file $5.37 -> $5.52 of $18). Tests: AI 166 passed, 1 skipped; API unit 20, e2e 49; tsc clean.
