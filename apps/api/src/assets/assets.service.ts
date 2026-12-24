@@ -8,6 +8,8 @@ import { partnerOf } from '../couple/access.js';
 import sharp from 'sharp';
 import { env } from '../config/env.js';
 import type { AssetKind } from '../../generated/prisma/enums.js';
+import type { Asset } from '../../generated/prisma/client.js';
+import { analyzeGarment, cutoutPng, decodeForFit, type GarmentFit, type GarmentKind } from './garment-fit.js';
 
 @Injectable()
 export class AssetsService {
@@ -112,11 +114,46 @@ export class AssetsService {
     return { asset, data, mimeType: 'image/webp' };
   }
 
+  /** Pictures of closet pieces: the only ones that are measured or cut out (never body photos). */
+  static readonly GARMENT_KINDS: readonly AssetKind[] = ['GARMENT_ORIGINAL', 'GARMENT_PROCESSED'];
+  private readonly fits = new Map<string, GarmentFit>();
+  private readonly cutouts = new Map<string, Buffer>();
+  private cutoutBytes = 0;
+
+  /** Where the piece's shoulders, sleeves, hem and legs are (plain image measuring, cached; an asset never changes). */
+  async garmentFit(asset: Asset, kind: GarmentKind): Promise<GarmentFit> {
+    const key = `${asset.id}:${kind}`;
+    const hit = this.fits.get(key);
+    if (hit) return hit;
+    const { data } = await this.readOwned(asset.userId, asset.id);
+    const fit = analyzeGarment(await decodeForFit(data), kind);
+    this.fits.set(key, fit);
+    if (this.fits.size > 2000) this.fits.delete(this.fits.keys().next().value as string);
+    return fit;
+  }
+
+  /** The piece on a transparent background (PNG), for the mannequin. Cached by bytes like the thumbnails. */
+  async garmentCutout(asset: Asset, w = 640): Promise<Buffer> {
+    const key = `${asset.id}:${w}`;
+    const hit = this.cutouts.get(key);
+    if (hit) { this.cutouts.delete(key); this.cutouts.set(key, hit); return hit; }
+    const { data } = await this.readOwned(asset.userId, asset.id);
+    const png = await cutoutPng(data, w);
+    this.cutouts.set(key, png); this.cutoutBytes += png.length;
+    for (const [k, v] of this.cutouts) {
+      if (this.cutoutBytes <= AssetsService.THUMB_CACHE_MAX) break;
+      this.cutouts.delete(k); this.cutoutBytes -= v.length;
+    }
+    return png;
+  }
+
   private forgetThumbs(id: string) {
     for (const w of AssetsService.THUMB_WIDTHS) {
       const v = this.thumbs.get(`${id}:${w}`);
       if (v) { this.thumbs.delete(`${id}:${w}`); this.thumbBytes -= v.length; }
     }
+    for (const k of [...this.fits.keys()]) if (k.startsWith(`${id}:`)) this.fits.delete(k);
+    for (const [k, v] of [...this.cutouts]) if (k.startsWith(`${id}:`)) { this.cutouts.delete(k); this.cutoutBytes -= v.length; }
   }
 
   list(userId: string, kind?: AssetKind) {

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mannequin studio</title>
+<meta name="claude:search" content="A 3D fashion mannequin to reshape and pose in the browser, like a game's character creator. Pick her or him and a body type, move sliders for height, weight, shoulders, bust, waist, hips, butt, thighs and more, choose a pose, a finish and a backdrop, and drag to turn it around. Faceless, studio-lit, like a store mannequin.">
+<!-- three.js (MIT). Body: MakeHuman / MPFB2 data (CC0 1.0). -->
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#F8F5EF,#141311);--card:light-dark(#FFFFFF,#1E1D1A);--well:light-dark(#EFE9E0,#262420);
+  --ink:light-dark(#17160F,#F3EDE2);--ink2:light-dark(#6B665B,#B5AE9E);--line:light-dark(rgba(23,22,15,.10),rgba(243,237,226,.12));
+  --brand:light-dark(#3D481E,#A9B07E)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+main{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 380px}
+#mq-stage{position:relative;overflow:hidden;background:#E7E0D6;touch-action:none;-webkit-user-select:none;user-select:none}
+#mq-stage canvas{display:block;position:absolute;inset:0}
+header{position:absolute;z-index:1;left:max(16px,3vw);top:max(16px,3vh);pointer-events:none;color:#17160F}
+h1{margin:0;font-family:inherit;font-size:clamp(18px,3.2vw,34px);font-weight:600;line-height:1.05;letter-spacing:-.01em}
+header p{margin:6px 0 0;font-size:13px;color:#5E594F}
+#mq-status:empty{display:none}
+#mq-status:not(:empty)+p{display:none}
+#mq-panel{overflow:auto;background:var(--bg);border-left:1px solid var(--line)}
+@media (max-width:860px){
+  main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,58fr) minmax(0,42fr)}
+  #mq-panel{border-left:0;border-top:1px solid var(--line)}
+}
+</style>
+</head>
+<body>
+<main>
+  <section id="mq-stage" aria-label="3D mannequin, drag to turn">
+    <header><h1>Mannequin studio</h1><p id="mq-status" role="status">Loading the body…</p><p>Drag to turn<br>Pinch or scroll to zoom</p></header>
+  </section>
+  <aside id="mq-panel" aria-label="Body, pose and finish"></aside>
+</main>
+<script>
+{
+  // Keeps the mannequin you made: across reloads in this browser, and across new versions of this page.
+  const KEY = 'mq-playground-v1';
+  const local = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; } };
+  let current = null;
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(() => ({ state: current }));
+  window.__MQ_PLAYGROUND__ = {
+    initial: new Promise((done) => {
+      setTimeout(() => done(local()), 1200);
+      if (hot && hot.ready) hot.ready((d) => done((d && d.state) || local()));
+      else done((hot && hot.data && hot.data.state) || local());
+    }),
+    save(s) { current = s; try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {} },
+  };
+  const status = document.getElementById('mq-status');
+  addEventListener('mq-progress', (e) => {
+    const { loaded, total } = e.detail;
+    const mb = (n) => (n / 1048576).toFixed(1);
+    status.textContent = total ? `Loading the body… ${mb(loaded)} of ${mb(total)} MB` : `Loading the body… ${mb(loaded)} MB`;
+  });
+  addEventListener('mq-ready', () => { status.textContent = ''; });
+  addEventListener('mq-loaded', () => { status.textContent = ''; });
+  addEventListener('mq-error', () => { status.textContent = 'The 3D view could not start in this browser.'; });
+}
+</script>
+<!--VIEWER-->
+</body>
+</html>

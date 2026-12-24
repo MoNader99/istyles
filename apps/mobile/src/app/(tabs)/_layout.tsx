@@ -1,24 +1,29 @@
+import { useQuery } from '@tanstack/react-query';
 import { Tabs } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { Platform } from 'react-native';
+import { COUPLE } from '../../features/couple/use-couple';
+import { couple } from '../../core/services';
 import { Icon, type SymbolName } from '../../ui/kit';
 import { useLayout, useTheme } from '../../ui/theme';
 
 const TABS: { name: string; title: string; sf: SymbolName; sfOn: SymbolName; md: string }[] = [
   { name: 'today', title: 'Today', sf: 'sparkles', sfOn: 'sparkles', md: 'auto_awesome' },
   { name: 'closet', title: 'Closet', sf: 'hanger', sfOn: 'hanger', md: 'checkroom' },
-  { name: 'outfits', title: 'Outfits', sf: 'square.stack', sfOn: 'square.stack.fill', md: 'layers' },
-  { name: 'tryon', title: 'Try On', sf: 'person.crop.rectangle', sfOn: 'person.crop.rectangle.fill', md: 'accessibility_new' },
-  { name: 'me', title: 'Me', sf: 'person.crop.circle', sfOn: 'person.crop.circle.fill', md: 'account_circle' },
+  { name: 'tryon', title: 'Try on', sf: 'person.crop.rectangle', sfOn: 'person.crop.rectangle.fill', md: 'accessibility_new' },
+  { name: 'couple', title: 'Couple', sf: 'person.2', sfOn: 'person.2.fill', md: 'group' },
 ];
 
 /**
- * iPhone: native tab bar. iPad: the iPadOS tab bar that the user can turn into a sidebar (sidebarAdaptable).
- * Android phone: native bottom navigation. Android tablet: Material navigation rail on the left.
+ * Four places, always in the same order. iPhone: native tab bar. iPad: the iPadOS tab bar that can become a sidebar.
+ * Android phone: bottom navigation. Android tablet: Material navigation rail. The Couple tab shows how many looks
+ * from your partner wait for an answer.
  */
 export default function TabsLayout() {
   const t = useTheme();
   const L = useLayout();
+  const status = useQuery({ queryKey: COUPLE, queryFn: couple.status, refetchInterval: 60_000 });
+  const pending = status.data?.access ? status.data.pending : 0;
 
   if (Platform.OS === 'android' && L.tablet) {
     return (
@@ -27,7 +32,10 @@ export default function TabsLayout() {
         tabBarActiveTintColor: t.tint, tabBarInactiveTintColor: t.text3, tabBarActiveBackgroundColor: t.fill,
         tabBarStyle: { backgroundColor: t.bgGrouped, borderRightColor: t.separator }, sceneStyle: { backgroundColor: t.bg },
       }}>
-        {TABS.map((x) => <Tabs.Screen key={x.name} name={x.name} options={{ title: x.title, tabBarIcon: ({ focused, color }) => <Icon name={focused ? x.sfOn : x.sf} size={24} color={color as string} /> }} />)}
+        {TABS.map((x) => <Tabs.Screen key={x.name} name={x.name} options={{
+          title: x.title, tabBarBadge: x.name === 'couple' && pending ? pending : undefined,
+          tabBarIcon: ({ focused, color }) => <Icon name={focused ? x.sfOn : x.sf} size={24} color={color as string} />,
+        }} />)}
       </Tabs>
     );
   }
@@ -38,6 +46,7 @@ export default function TabsLayout() {
         <NativeTabs.Trigger key={x.name} name={x.name}>
           <NativeTabs.Trigger.Icon sf={{ default: x.sf as never, selected: x.sfOn as never }} md={x.md as never} />
           <NativeTabs.Trigger.Label>{x.title}</NativeTabs.Trigger.Label>
+          {x.name === 'couple' && <NativeTabs.Trigger.Badge hidden={!pending} selectedBackgroundColor={t.brand}>{pending ? String(pending) : undefined}</NativeTabs.Trigger.Badge>}
         </NativeTabs.Trigger>
       ))}
     </NativeTabs>

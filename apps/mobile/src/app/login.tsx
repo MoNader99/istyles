@@ -55,7 +55,7 @@ export default function Login() {
               <Image source={require('../../assets/splash-icon.png')} contentFit="contain" style={{ width: mark * 1.22, height: mark }} accessibilityIgnoresInvertColors />
             </Animated.View>
             {!(typing && !wide) && <Animated.View entering={FadeIn.delay(250).duration(600)} style={{ alignItems: 'center', gap: 8 }}>
-              <Text accessibilityRole="header" style={{ fontFamily: fonts.bold, fontSize: wide ? 40 : 34, letterSpacing: -0.5, color: IVORY }}>I Styles</Text>
+              <Text accessibilityRole="header" style={{ fontFamily: fonts.display, fontSize: wide ? 56 : 48, lineHeight: wide ? 60 : 52, letterSpacing: -0.5, color: IVORY }}>I Styles</Text>
               <Text style={{ fontFamily: fonts.text, fontSize: 16, lineHeight: 22, color: IVORY, opacity: 0.72, textAlign: 'center' }}>Dress better with what you own.</Text>
             </Animated.View>}
           </Animated.View>
@@ -66,7 +66,7 @@ export default function Login() {
               borderCurve: 'continuous', paddingHorizontal: wide ? 40 : 28, paddingTop: 32, paddingBottom: wide ? 36 : insets.bottom + 24, gap: space.xl,
               boxShadow: '0 -12px 40px rgba(20,24,8,0.25)' }}>
             <Animated.View key={mode} entering={FadeInDown.duration(260)} style={{ gap: 6 }}>
-              <Txt v="title2" style={{ fontFamily: fonts.bold }}>{mode === 'login' ? 'Welcome back' : 'Create your account'}</Txt>
+              <Txt v="title2" style={{ fontFamily: fonts.display, fontSize: 32, lineHeight: 36, fontWeight: undefined }}>{mode === 'login' ? 'Welcome back' : 'Create your account'}</Txt>
               <Txt v="subhead" color={t.text2}>{mode === 'login' ? 'Sign in to your closet.' : 'Your closet and photos stay private to you.'}</Txt>
             </Animated.View>
             <Field label="Email" placeholder="you@example.com" testID="email" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" returnKeyType="next" />

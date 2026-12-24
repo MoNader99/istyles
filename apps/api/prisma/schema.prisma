@@ -80,6 +80,7 @@ model Profile {
   hijab         Boolean? // try-on dress rule the user confirmed (null = not chosen yet)
   child         Boolean? // a child's profile (modesty rule 4: always fully dressed); null = not chosen, the photo's suggestion applies
   styleHints    Json? // suggested from the user's own photo by the local AI: {hijab, baseLayer, assetId, at}
+  mannequinEnc  Bytes? // the user's mannequin shape (sliders), AES-256-GCM JSON like measurements; never shared with a partner
   updatedAt     DateTime      @updatedAt
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

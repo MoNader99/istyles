@@ -31,7 +31,7 @@ export function PersonRow({ value, onChange, bleed = 0 }: { value?: string; onCh
         <Txt v="headline">You</Txt>
         <View style={{ flexDirection: 'row', gap: space.l }}>
           {value && <Txt v="footnote" color={t.text2} onPress={() => router.push({ pathname: '/tryon/poses', params: { person: value } })} accessibilityRole="button" testID="person-new-poses" suppressHighlighting>New poses</Txt>}
-          <Txt v="footnote" color={t.text2} onPress={() => router.navigate('/me/body')} accessibilityRole="button" suppressHighlighting>Manage photos</Txt>
+          <Txt v="footnote" color={t.text2} onPress={() => router.push('/profile/photos')} accessibilityRole="button" testID="person-manage" suppressHighlighting>Manage</Txt>
         </View>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -bleed, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: bleed, gap: 10 }}>
@@ -50,11 +50,11 @@ export function PersonRow({ value, onChange, bleed = 0 }: { value?: string; onCh
                 {making.has(p.id) && (
                   <View accessibilityLabel="Making your studio photo" style={[StyleSheet.absoluteFill, { margin: 3.5, borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }]}>
                     <Skeleton delay={0} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(239,232,220,0.55)' }]} />
-                    <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}><Spinner size={12} color="#1C1B17" width={1.5} /></View>
+                    <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}><Spinner size={12} color="#17160F" width={1.5} /></View>
                   </View>)}
                 {p.sourceAssetId && (
                   <View style={{ position: 'absolute', right: 5, bottom: 5, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}>
-                    <Icon name="sparkles" size={10} color="#1C1B17" />
+                    <Icon name="sparkles" size={10} color="#17160F" />
                   </View>)}
               </View>
             </Pressy>

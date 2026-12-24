@@ -3,6 +3,7 @@ import { AuthImage } from './kit';
 import { radius, tileFor, useTheme } from './theme';
 
 type Piece = { id: string; processedAssetId?: string | null; originalAssetId?: string | null; category?: { name: string; slug?: string } | null };
+export type CollagePiece = Piece;
 type Rect = [number, number, number, number];
 
 /** Clothes worn on the body, in flat-lay order. Everything else (shoes, bags, jewellery, perfume, …) is an extra. */

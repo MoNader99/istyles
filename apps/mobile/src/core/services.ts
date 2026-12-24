@@ -1,7 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { api, uploadImage } from './api';
-import type { BaseLayer, Category, ImportPreview, Job, Me, Outfit, PoseId, Quota, TryOnEntry, TryOnRequest, WardrobeItem } from './types';
+import type { BaseLayer, Category, CoupleLooks, CoupleMode, CoupleStatus, ImportPreview, Job, Me, Outfit, PartnerSuggestion, Piece, Plan, PoseId, Quota, TryOnEntry, TryOnRequest, WardrobeItem } from './types';
 
 export type Picked = { uri: string; mimeType?: string; fileName?: string | null };
 const file = (p: Picked) => ({ uri: p.uri, mimeType: p.mimeType, name: p.fileName ?? 'image.jpg' });
@@ -40,6 +40,7 @@ export const profile = {
   consents: () => api<Record<string, { granted: boolean }>>('/me/consents'),
   setConsent: (type: string, granted: boolean) => api('/me/consents', { body: { type, granted } }),
   quota: () => api<Quota[]>('/me/quota'),
+  plan: () => api<Plan>('/me/plan'),
   deleteAccount: (password: string) => api('/me', { method: 'DELETE', body: { password, confirm: 'DELETE' } }),
   deleteAsset: (id: string) => api<void>(`/assets/${id}`, { method: 'DELETE' }),
   /** Advisory check of a try-on photo, run on this machine. available=false: checker offline, show tips only. */
@@ -100,6 +101,27 @@ export const poses = {
   studio: (personAssetId: string) => api<{ jobId: string; deduplicated: boolean }>('/poses/studio', { body: { personAssetId } }),
   keep: (assetId: string) => api<{ id: string; kind: string }>(`/poses/${assetId}/keep`, { method: 'POST' }),
   discard: (assetId: string) => api<void>(`/assets/${assetId}`, { method: 'DELETE' }),
+};
+
+/**
+ * Couple dressing (premium): connect with a partner's code, see each other's closet pieces, send looks to each other
+ * and get looks made for both. 402 = neither partner is premium; 409 = not connected (or already connected).
+ */
+export const couple = {
+  status: () => api<CoupleStatus>('/couple'),
+  /** A new code; the old one stops working. */
+  newCode: () => api<{ code: string }>('/couple/code', { method: 'POST' }),
+  link: (code: string) => api<CoupleStatus>('/couple/link', { body: { code } }),
+  unlink: () => api<void>('/couple', { method: 'DELETE' }),
+  /** The partner's closet: pieces only (never body photos, try-ons or measurements). */
+  closet: () => api<(Piece & { colors: string[]; status: string })[]>('/couple/closet'),
+  suggestions: () => api<{ received: PartnerSuggestion[]; sent: PartnerSuggestion[] }>('/couple/suggestions'),
+  suggest: (b: { itemIds: string[]; withItemIds?: string[]; saveMine?: boolean; name?: string; occasion?: string; note?: string }) =>
+    api<{ id: string; status: string; name: string; outfitId: string | null }>('/couple/suggestions', { body: b }),
+  accept: (id: string) => api<{ outfitId: string }>(`/couple/suggestions/${id}/accept`, { method: 'POST' }),
+  decline: (id: string) => api<{ id: string; status: 'DECLINED' }>(`/couple/suggestions/${id}/decline`, { method: 'POST' }),
+  withdraw: (id: string) => api<void>(`/couple/suggestions/${id}`, { method: 'DELETE' }),
+  looks: (b: { mode: CoupleMode; occasion?: string; season?: string; count?: number }) => api<CoupleLooks>('/couple/looks', { body: b, timeoutMs: 30_000 }),
 };
 
 export type ChangeKind = 'item' | 'photo' | 'tryon';

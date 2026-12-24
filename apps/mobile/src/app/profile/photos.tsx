@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Alert, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeOut, LinearTransition } from 'react-native-reanimated';
-import { profile } from '../../../core/services';
-import { useStudioMaking } from '../../../features/studio-pending';
-import { Btn, Err, Icon, ListRow, PersonImage, Pressy, Screen, Section, Segmented, Skeleton, Spinner, Toggle, Txt, capWidth, gutterFor, haptic, useMeasuredWidth } from '../../../ui/kit';
-import { fonts, space, type, useTheme } from '../../../ui/theme';
+import { profile } from '../../core/services';
+import { useStudioMaking } from '../../features/studio-pending';
+import { Btn, Err, Icon, ListRow, PersonImage, Pressy, Screen, Section, Segmented, Skeleton, Spinner, Toggle, Txt, capWidth, gutterFor, haptic, useMeasuredWidth } from '../../ui/kit';
+import { fonts, space, type, useTheme } from '../../ui/theme';
 
 const FIELDS = [['heightCm', 'Height', 'cm'], ['weightKg', 'Weight', 'kg'], ['chestCm', 'Chest', 'cm'], ['waistCm', 'Waist', 'cm'], ['hipsCm', 'Hips', 'cm'], ['inseamCm', 'Inseam', 'cm'], ['shoulderCm', 'Shoulders', 'cm']] as const;
 
@@ -23,7 +23,8 @@ export default function Body() {
   const [deleting, setDeleting] = useState<string>();
   const [savedAt, setSavedAt] = useState(0);
   const [error, setError] = useState<unknown>();
-  useEffect(() => { if (me.data) setVals(Object.fromEntries(Object.entries(me.data.measurements?.values ?? {}).map(([k, v]) => [k, String(v)]))); }, [me.data]);
+  const [filledFrom, setFilledFrom] = useState<typeof me.data>();
+  if (me.data && me.data !== filledFrom) { setFilledFrom(me.data); setVals(Object.fromEntries(Object.entries(me.data.measurements?.values ?? {}).map(([k, v]) => [k, String(v)]))); }
 
   const g = gutterFor(m.full);
   const cw = Math.min(capWidth(m.full) - g * 2, 680);
@@ -61,9 +62,9 @@ export default function Body() {
   };
 
   return (
-    <Screen onLayout={m.onLayout} maxWidth={720} style={{ gap: 36 }}>
+    <Screen grouped onLayout={m.onLayout} maxWidth={720} style={{ gap: 32 }}>
       <View style={{ gap: space.m }}>
-        <Txt v="subhead" color={t.text2}>Full-length photos for your try-ons. Each one becomes an AI studio photo of you (marked AI); your original stays private. Delete them any time.</Txt>
+        <Txt v="subhead" color={t.text2}>The photos of you we dress. Each becomes an AI studio photo; your original stays private.</Txt>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           <Pressy onPress={() => router.push({ pathname: '/capture', params: { kind: 'person' } })} accessibilityRole="button" accessibilityLabel="Add a photo of you" testID="body-add"
             style={{ width: w, height: w * 1.4, borderRadius: 16, backgroundColor: t.fill, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -78,21 +79,21 @@ export default function Body() {
                 <View accessibilityLabel="Making your studio photo" style={[StyleSheet.absoluteFill, { borderRadius: 16, overflow: 'hidden' }]}>
                   <Skeleton delay={0} style={[StyleSheet.absoluteFill, { borderRadius: 16, backgroundColor: 'rgba(239,232,220,0.55)' }]} />
                   <View style={{ position: 'absolute', left: 6, right: 6, bottom: 6, flexDirection: 'row', gap: 6, alignItems: 'center', paddingVertical: 5, paddingHorizontal: 8, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.94)' }}>
-                    <Spinner size={11} color="#1C1B17" width={1.5} />
-                    <Txt v="caption" color="#1C1B17" numberOfLines={1} style={{ flexShrink: 1 }}>Making studio photo</Txt>
+                    <Spinner size={11} color="#17160F" width={1.5} />
+                    <Txt v="caption" color="#17160F" numberOfLines={1} style={{ flexShrink: 1 }}>Creating studio photo</Txt>
                   </View>
                 </View>)}
               {p.sourceAssetId && (
                 <View accessibilityLabel="AI-generated studio photo" style={{ position: 'absolute', left: 6, bottom: 6, flexDirection: 'row', gap: 4, alignItems: 'center', paddingVertical: 4, paddingHorizontal: 8, borderRadius: 999, backgroundColor: 'rgba(255,250,242,0.94)' }}>
-                  <Icon name="sparkles" size={10} color="#1C1B17" />
-                  <Txt v="caption" color="#1C1B17" style={{ fontWeight: '600' }}>AI</Txt>
+                  <Icon name="sparkles" size={10} color="#17160F" />
+                  <Txt v="caption" color="#17160F" style={{ fontWeight: '600' }}>AI</Txt>
                 </View>)}
               {p.sourceAssetId && !making.has(p.id) && (
                 <View style={{ position: 'absolute', top: 6, left: 6 }}>
                   <Pressy onPress={() => { haptic.select(); router.push({ pathname: '/change', params: { kind: 'photo', id: p.id, assetId: p.id } }); }}
                     accessibilityRole="button" accessibilityLabel="Change this picture" testID={`body-change-${p.id}`} hitSlop={8} scaleTo={0.92}
                     style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,250,242,0.94)', alignItems: 'center', justifyContent: 'center' }}>
-                    <Icon name="wand.and.stars" size={14} color="#1C1B17" weight="medium" />
+                    <Icon name="wand.and.stars" size={14} color="#17160F" weight="medium" />
                   </Pressy>
                 </View>)}
               <View style={{ position: 'absolute', top: 6, right: 6 }}>
@@ -111,7 +112,7 @@ export default function Body() {
           right={<Toggle label="Wear a hijab in try-ons" value={hijab} onChange={(v) => setDress({ hijab: v })} testID="dress-hijab" />} />
         <ListRow icon="figure.child" title="Child's profile" subtitle={childSuggested ? 'Suggested from your photo' : 'Always fully dressed; photos stay on your Mac and PC'}
           right={<Toggle label="Child's profile" value={child} onChange={(v) => setDress({ child: v })} testID="dress-child" />} />
-        <View style={{ paddingHorizontal: space.l, paddingVertical: space.m, gap: 8 }}>
+        <View style={{ paddingVertical: space.m, gap: 8 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
             <Txt v="body">Under the clothes</Txt>
             {baseSuggested && <Txt v="footnote" color={t.text2}>Suggested from your photo</Txt>}

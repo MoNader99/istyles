@@ -8,7 +8,7 @@ import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { wardrobe } from '../core/services';
 import type { ImportPreview } from '../core/types';
-import { Overline, Display, Banner, Btn, Chip, ChipRow, Err, Field, IconBtn, Pressy, Txt, haptic, ease, rise } from '../ui/kit';
+import { Banner, Btn, Chip, ChipRow, Err, Field, Pressy, SheetHeader, Txt, haptic, ease, rise } from '../ui/kit';
 import { radius, space, useTheme } from '../ui/theme';
 
 export default function ImportLink() {
@@ -37,7 +37,7 @@ export default function ImportLink() {
       haptic.success();
       await qc.invalidateQueries({ queryKey: ['items'] });
       router.back();
-      setTimeout(() => router.push(`/closet/${item.id}`), 350);
+      setTimeout(() => router.push({ pathname: '/item/[id]', params: { id: item.id } }), 350);
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
   const v = preview?.variants?.find((x) => x.id === variant);
@@ -45,28 +45,25 @@ export default function ImportLink() {
 
   return (
     <KeyboardAwareScrollView bottomOffset={24} style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ padding: space.xl, paddingTop: 30, gap: space.xl }} keyboardShouldPersistTaps="handled">
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Display size={30}>From a shop link</Display>
-        <IconBtn name="xmark" label="Close" color={t.text2} onPress={() => router.back()} size={32} />
-      </View>
+      <SheetHeader title="From a shop link" onClose={() => router.back()} />
       <Field label="Product link" placeholder="https://shop.example/product" testID="import-url" value={url} onChangeText={setUrl} keyboardType="url" autoCorrect={false} returnKeyType="go" onSubmitEditing={fetchPreview} />
       <Btn title="Fetch product" icon="arrow.down.circle" testID="import-fetch" onPress={fetchPreview} busy={busy && !preview} disabled={url.length < 8} />
       <Err error={error} />
       {preview && !preview.supported && <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.m }}>
-        <Banner icon="exclamationmark.triangle.fill" tone="warn">We couldn't read this page: {preview.reason}. Save a screenshot or the product photo and add it from your library instead.</Banner>
+        <Banner icon="exclamationmark.triangle.fill" tone="warn">We couldn’t read this page: {preview.reason}. Save a screenshot or the product photo and add it from your library instead.</Banner>
         <Btn kind="secondary" icon="photo.on.rectangle" title="Add from image instead" onPress={() => { router.back(); setTimeout(() => router.push('/add'), 350); }} />
       </Animated.View>}
       {preview?.supported && <Animated.View entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.l }}>
         <View style={{ gap: 2 }}>
-          <Overline>{preview.brand ?? 'Product found'}</Overline>
+          <Txt v="headline">{preview.brand ?? 'Product found'}</Txt>
           <Txt v="footnote" color={t.text2}>{[preview.category, preview.priceMinor ? `${(preview.priceMinor / 100).toFixed(2)} ${preview.currency ?? ''}` : null].filter(Boolean).join(' · ') || 'Check the details below'}</Txt>
         </View>
         <Field label="Name" value={name} onChangeText={setName} autoCapitalize="sentences" />
         {!!preview.variants?.length && <View style={{ gap: 8 }}>
-          <Overline>Colour / size</Overline>
+          <Txt v="footnote" color={t.text2} style={{ marginLeft: 4, fontWeight: '500' }}>Colour / size</Txt>
           <ChipRow inset={false}>{preview.variants.map((x) => <Chip key={x.id} label={[x.color, x.size].filter(Boolean).join(' / ') || x.name || 'Default'} on={variant === x.id} onPress={() => setVariant(x.id)} />)}</ChipRow>
         </View>}
-        <Overline>Pick the photo that shows your piece</Overline>
+        <Txt v="footnote" color={t.text2} style={{ marginLeft: 4, fontWeight: '500' }}>The photo that shows your piece</Txt>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
           {images.map((u) => (
             <Pressy key={u} onPress={() => setImage(u)} accessibilityRole="button" accessibilityState={{ selected: image === u }} accessibilityLabel="product photo"

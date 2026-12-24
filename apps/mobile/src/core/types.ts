@@ -7,14 +7,18 @@ export interface WardrobeItem {
   originalAssetId?: string | null; processedAssetId?: string | null; category?: Category | null; isFavorite?: boolean;
   aiLabels?: { isMock?: boolean; provider?: string; confidence?: number } | null; userCorrected: boolean; priceMinor?: number | null; currency?: string | null;
 }
-export interface Outfit { id: string; name: string; occasion?: string | null; season?: string | null; isFavorite: boolean; items: { wardrobeItemId: string; item: Piece }[] }
+export interface Outfit {
+  id: string; name: string; occasion?: string | null; season?: string | null; isFavorite: boolean; items: { wardrobeItemId: string; item: Piece }[];
+  /** PARTNER: a look the user's partner put together for them (notes = the partner's note). */
+  source?: 'MANUAL' | 'AI_SUGGESTION' | 'PARTNER' | string; notes?: string | null; createdAt?: string;
+}
 export interface ImportPreview {
   supported: boolean; sourceUrlId: string; reason?: string; fallback?: 'image_upload'; name?: string; brand?: string; category?: string;
   priceMinor?: number; currency?: string; imageUrls?: string[]; variants?: { id: string; name?: string; color?: string; size?: string; imageUrls: string[] }[];
 }
 export interface TryOnResult { id: string; assetId: string; isMock: boolean; disclaimer: string; provider: string; editOfId?: string | null; instruction?: string | null }
 export interface TryOnRequest { id: string; status: 'PENDING' | 'COMPLETED' | 'FAILED'; results: TryOnResult[] }
-export interface Piece { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null; category?: Category | null }
+export interface Piece { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null; category?: Category | null; colors?: string[]; status?: string; brand?: string | null }
 /** One entry of the try-on history: the request, its results and the pieces that were tried on. */
 export interface TryOnEntry extends TryOnRequest { personAssetId: string; garmentItemIds: string[]; outfitId?: string | null; outfitName?: string | null; createdAt: string; archivedAt?: string | null; pieces: Piece[] }
 export interface Me {
@@ -36,3 +40,32 @@ export type PoseId = 'front_relaxed' | 'three_quarter' | 'hands_in_pockets' | 'h
 export interface PoseSuggestion { assetId: string; pose: PoseId; label: string; identityScore: number | null; provider: string | null }
 export interface PoseResult { suggestions: PoseSuggestion[]; notPossible: { pose: string; label: string }[]; disclaimer: string }
 export type BaseLayer = 'boxers' | 'bra_briefs';
+
+/** The active plan. premium unlocks couple dressing (one premium partner covers both). */
+export interface Plan { code: string; name: string; premium: boolean }
+
+/** Couple dressing. The partner is shown by the name they chose, never by email. */
+export interface CoupleStatus {
+  /** My code to share, as XXXX-XXXX. It works once: connecting spends it. */
+  code: string;
+  premium: { me: boolean; partner: boolean };
+  /** Connected and at least one of the two is premium. */
+  access: boolean;
+  partner: { name: string | null; since: string } | null;
+  /** Looks from my partner waiting for my answer. */
+  pending: number;
+}
+export type SuggestionStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
+export interface PartnerSuggestion {
+  id: string; status: SuggestionStatus; name: string; occasion?: string | null; note?: string | null; createdAt: string; respondedAt?: string | null;
+  /** Set for the recipient once kept: the look in their closet. */
+  outfitId: string | null;
+  /** The look the recipient is asked to wear (their own pieces). */
+  pieces: Piece[];
+  /** What the sender wears with it, for a matching look (the sender's pieces). */
+  withPieces: Piece[];
+}
+export type CoupleMode = 'matching' | 'coordinated';
+/** A look for both: my pieces, my partner's pieces, the colours they share and why they go together. */
+export interface CoupleLook { mine: string[]; theirs: string[]; shared: string[]; reason: string; score: number }
+export interface CoupleLooks { mode: CoupleMode; looks: CoupleLook[]; missing: ('mine' | 'theirs')[] }

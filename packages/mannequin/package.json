@@ -1,0 +1,22 @@
+{
+  "name": "@istyles/mannequin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The I Styles mannequin: a human body (MakeHuman CC0 data) shaped by sliders, posed by a skeleton and dressed with the user's own product photos, drawn by three.js. No AI.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "build:viewer": "node scripts/build-viewer.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/three": "^0.188.0",
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

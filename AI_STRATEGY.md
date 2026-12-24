@@ -26,6 +26,8 @@ One heavy workload at a time. Target ≤ 6 GB resident for any model so simulato
 | BiRefNet (original ZhengPeng7 weights) | background removal | MIT | yes | candidate |
 | RMBG-2.0 (Bria) | background removal | CC BY-NC 4.0 | NO | rejected |
 | MediaPipe Pose | body landmarks | Apache-2.0 | yes | candidate for measurement estimation (future) |
+| MakeHuman base mesh, targets, rig (via MPFB2 / anny data) | mannequin body (no AI) | CC0 1.0 (assets); tools not shipped | yes | **adopted** (`packages/mannequin`, built by `tools/mannequin/build.py`) |
+| three.js r188 | mannequin viewer | MIT | yes | **adopted** |
 
 Sources: github.com/fashn-AI/fashn-vton-1.5, huggingface.co/fashn-ai/fashn-vton-1.5, huggingface.co/franciszzj/Leffa,
 github.com/XQ0820/open-virtual-try-on-models (third-party vendor list, used only as an index), BiRefNet HF mirrors citing ZhengPeng7/BiRefNet.

@@ -20,3 +20,6 @@ vendor/
 weights/
 .venv/
 services/ai/bench/out_*.png
+
+# mannequin pose-authoring scratch (local only)
+packages/mannequin/.scratch/

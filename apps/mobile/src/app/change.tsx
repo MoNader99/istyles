@@ -49,13 +49,13 @@ export default function ChangePicture() {
   };
 
   return (
-    <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: space.l, paddingTop: 28, gap: space.l }}>
+    <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: space.xl, paddingTop: 30, gap: space.l }}>
       <View style={{ flexDirection: 'row', gap: space.m, alignItems: 'center' }}>
         {assetId && (kind === 'photo'
           ? <PersonImage assetId={assetId} fit="cover" style={{ width: 64, height: 90, borderRadius: 12 }} />
           : <AuthImage assetId={assetId} fit="contain" bg={t.cardAlt} style={{ width: 64, height: 90, borderRadius: 12 }} />)}
         <View style={{ flex: 1, gap: 4 }}>
-          <Display size={26}>Change this picture</Display>
+          <Display size={30}>Change this picture</Display>
           <Txt v="footnote" color={t.text2} testID="change-left">
             {left === undefined ? ' ' : left === 0 ? 'No changes left for this picture' : `${left} of ${info.data!.limit} changes left`}
           </Txt>

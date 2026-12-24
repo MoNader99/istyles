@@ -9,15 +9,15 @@ import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { captureResult } from '../core/capture-result';
 import { pickFromGallery } from '../core/picker';
 import { wardrobe, type Picked } from '../core/services';
-import { Btn, Chip, ChipRow, Display, Err, Field, Icon, IconBtn, Overline, Pressy, Txt, haptic, type SymbolName, ease, rise } from '../ui/kit';
-import { radius, space, useTheme } from '../ui/theme';
+import { Btn, Chip, ChipRow, Err, Field, Icon, Pressy, SheetHeader, Txt, haptic, type SymbolName, ease, rise } from '../ui/kit';
+import { space, useTheme } from '../ui/theme';
 
 function Option({ icon, title, subtitle, onPress, testID }: { icon: SymbolName; title: string; subtitle: string; onPress: () => void; testID?: string }) {
   const t = useTheme();
   return (
     <Pressy testID={testID} onPress={onPress} accessibilityRole="button" accessibilityLabel={title}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 18, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: t.separator }}>
-      <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: t.cardAlt, alignItems: 'center', justifyContent: 'center' }}><Icon name={icon} size={21} color={t.text} weight="light" /></View>
+      <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: t.fill, alignItems: 'center', justifyContent: 'center' }}><Icon name={icon} size={20} color={t.text} /></View>
       <View style={{ flex: 1 }}>
         <Txt v="headline">{title}</Txt>
         <Txt v="footnote" color={t.text2}>{subtitle}</Txt>
@@ -50,32 +50,29 @@ export default function AddPiece() {
       haptic.success();
       await qc.invalidateQueries({ queryKey: ['items'] });
       router.back();
-      setTimeout(() => router.push(`/closet/${item.id}`), 350);
+      setTimeout(() => router.push({ pathname: '/item/[id]', params: { id: item.id } }), 350);
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
 
   return (
     <KeyboardAwareScrollView bottomOffset={24} style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ padding: space.xl, paddingTop: 30, gap: space.xl }} keyboardShouldPersistTaps="handled">
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Display size={30}>{picked ? 'New piece' : 'Add a piece'}</Display>
-        <IconBtn name="xmark" label="Close" color={t.text2} onPress={() => router.back()} size={32} />
-      </View>
+      <SheetHeader title={picked ? 'New piece' : 'Add a piece'} onClose={() => router.back()} />
       {!picked ? (
         <Animated.View key="options" entering={FadeIn} exiting={FadeOut}>
           <Option icon="camera" title="Take a photo" subtitle="Opens the camera with a framing guide" onPress={() => pick(true)} testID="add-camera" />
-          <Option icon="photo.on.rectangle" title="Choose from library" subtitle="Photos, saved product images or screenshots" onPress={() => pick(false)} testID="add-library" />
+          <Option icon="photo.on.rectangle" title="Choose from your photos" subtitle="Product images, screenshots, photos" onPress={() => pick(false)} testID="add-library" />
           <Option icon="link" title="Paste a shop link" subtitle="We'll fetch the product photo" onPress={() => { router.back(); setTimeout(() => router.push('/import'), 350); }} testID="add-link" />
-          <Txt v="footnote" color={t.text2} style={{ marginTop: space.l }}>Your original photo is kept. A clean catalogue copy is made in the background.</Txt>
+          <Txt v="footnote" color={t.text3} style={{ marginTop: space.l }}>We make a clean product photo in the background; your original is kept.</Txt>
         </Animated.View>
       ) : (
         <Animated.View key="form" entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.l }}>
-          <View style={{ borderRadius: radius.l, overflow: 'hidden', backgroundColor: t.cardAlt, height: 320 }}>
+          <View style={{ borderRadius: 24, overflow: 'hidden', backgroundColor: t.cardAlt, height: 320, borderCurve: 'continuous' }}>
             <Image source={{ uri: picked.uri }} style={{ width: '100%', height: '100%' }} contentFit="contain" transition={200} />
           </View>
           <Btn kind="plain" size="m" icon="arrow.triangle.2.circlepath" title="Choose a different photo" onPress={() => setPicked(null)} />
           <Field label="Name" placeholder="Optional, e.g. Cream overshirt" value={name} onChangeText={setName} autoCapitalize="sentences" />
           <View style={{ gap: 8 }}>
-            <Overline>Category · optional</Overline>
+            <Txt v="footnote" color={t.text2} style={{ marginLeft: 4, fontWeight: '500' }}>Category (optional)</Txt>
             <ChipRow inset={false}>{cats.data?.map((c) => <Chip key={c.slug} label={c.name} on={cat === c.slug} onPress={() => setCat(cat === c.slug ? undefined : c.slug)} />)}</ChipRow>
           </View>
           <Err error={error} />

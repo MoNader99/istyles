@@ -23,7 +23,8 @@ export default function History() {
     queryKey: archived ? ARCHIVED : ACTIVE, queryFn: archived ? ai.archived : ai.history,
     refetchInterval: (q) => (q.state.data?.some((e) => e.status === 'PENDING') ? 4000 : false),
   });
-  useFocusEffect(useCallback(() => { void list.refetch(); }, [list.refetch]));
+  const { refetch } = list;
+  useFocusEffect(useCallback(() => { void refetch(); }, [refetch]));
   const g = gutterFor(m.full);
   const cw = capWidth(m.full) - g * 2;
   const cols = cw >= 900 ? 4 : cw >= 600 ? 3 : 2;
@@ -52,7 +53,7 @@ export default function History() {
           const res = e.results[0];
           return (
             <Animated.View key={e.id} entering={n < 8 ? FadeInDown.delay(n * 40).duration(380).easing(ease).withInitialValues(rise) : undefined} style={{ width: w }}>
-              <Pressy testID={`history-${e.id}`} onPress={() => router.push(`/tryon/${e.id}`)} onLongPress={() => manage.menu(e)} delayLongPress={350}
+              <Pressy testID={`history-${e.id}`} onPress={() => router.push({ pathname: '/result/[id]', params: { id: e.id } })} onLongPress={() => manage.menu(e)} delayLongPress={350}
                 accessibilityActions={[{ name: 'longpress', label: e.archivedAt ? 'Unarchive or delete' : 'Archive or delete' }]} onAccessibilityAction={() => manage.menu(e)} accessibilityRole="button" accessibilityLabel={`${titleFor(e)}, ${whenFor(e.createdAt)}`} style={{ gap: 10 }} scaleTo={0.985}>
                 {res ? <ScatterLook id={e.id} imageId={res.assetId} pieces={e.pieces} width={w} ratio={1.3} />
                   : (

@@ -1,16 +1,24 @@
-// I Styles design tokens: "editorial atelier". Founder's palette as the backdrop, near-black ink for actions,
-// product boards in palette tints (product photos are multiplied onto them). Dark mode = warm charcoal, boards stay light.
-import { Platform, StyleSheet, useColorScheme, useWindowDimensions } from 'react-native';
+// I Styles design tokens: "quiet luxury". Warm ivory surfaces, ink for actions, the olive of the app icon as the
+// brand, champagne for anything premium. Product photos are multiplied onto soft neutral boards.
+// Dark mode = warm charcoal; boards stay light (kept for later, not enabled yet).
+import { StyleSheet, useColorScheme, useWindowDimensions } from 'react-native';
 
 export const palette = {
-  sage: '#818263', // savory sage
-  sageDeep: '#6B6C4F', // sage darkened for text/buttons (WCAG AA 5.4:1 with white)
-  avocado: '#C2C395', // avocado smoothie
-  blush: '#DDBAAE', // blush beet
-  peach: '#EFD7CF', // peach protein
-  oat: '#DCD4C1', // oat latte
-  honey: '#F6EAD4', // honey oatmilk
-  coconut: '#FFFAF2', // coconut cream
+  ivory: '#F8F5EF', // page
+  porcelain: '#FFFFFF', // raised surfaces
+  sand: '#EFE9E0', // wells, quiet fills
+  stone: '#E4DDD2',
+  ink: '#17160F', // text and primary actions
+  olive: '#3D481E', // the brand (app icon, splash)
+  oliveSoft: '#E5E7D8',
+  champagne: '#B08A56', // premium
+  champagneSoft: '#F4ECDF',
+  cream: '#F3EBDD', // text on olive
+  // kept for older references
+  honey: '#F6EAD4',
+  blush: '#E9D5CC',
+  sage: '#818263',
+  avocado: '#C2C395',
 };
 
 export type Theme = typeof light;
@@ -21,32 +29,35 @@ export type Theme = typeof light;
  */
 export const STUDIO = '#ECE7DF';
 /** Resting colour of loading placeholders: a shade of the backdrop, never grey. */
-export const SKELETON = '#EFE8DC';
+export const SKELETON = '#EEE8DF';
 
 const light = {
   dark: false,
-  bg: palette.coconut,
-  bgGrouped: '#F7F0E5',
-  card: '#FFFFFF',
-  cardAlt: palette.honey,
-  fill: 'rgba(129,130,99,0.12)',
-  fillStrong: 'rgba(129,130,99,0.2)',
-  separator: 'rgba(28,27,23,0.10)',
-  text: '#1C1B17',
-  text2: '#6F6A5B',
-  text3: '#9A9483',
-  tint: '#1C1B17',
-  brand: palette.sage,
+  bg: palette.ivory,
+  bgGrouped: '#F2EEE7',
+  card: palette.porcelain,
+  cardAlt: palette.sand,
+  fill: 'rgba(23,22,15,0.05)',
+  fillStrong: 'rgba(23,22,15,0.10)',
+  separator: 'rgba(23,22,15,0.08)',
+  text: palette.ink,
+  text2: '#6B665B',
+  text3: '#A39D90',
+  tint: palette.ink,
+  brand: palette.olive,
+  brandSoft: palette.oliveSoft,
   onTint: '#FFFFFF',
+  gold: palette.champagne,
+  goldSoft: palette.champagneSoft,
   accent: palette.blush,
   accentText: '#9A6B5E',
-  success: '#5E7F4E',
+  success: '#4F6B3A',
   danger: '#B3453A',
   warn: '#A8742A',
-  tiles: [palette.honey, '#F3E3DC', '#ECE6D9', '#E9EAD9'],
-  heroA: palette.peach,
-  heroB: palette.honey,
-  shadow: 'rgba(76,64,40,0.10)',
+  tiles: ['#F1ECE4', '#EDE8DF', '#F0EAE5', '#ECE9DE'],
+  heroA: '#EFE6D8',
+  heroB: palette.sand,
+  shadow: 'rgba(40,32,16,0.10)',
   statusBar: 'dark' as 'dark' | 'light',
 };
 
@@ -56,15 +67,18 @@ const dark: Theme = {
   bgGrouped: '#0F0E0C',
   card: '#1E1D1A',
   cardAlt: '#262420',
-  fill: 'rgba(194,195,149,0.12)',
-  fillStrong: 'rgba(194,195,149,0.2)',
+  fill: 'rgba(243,237,226,0.07)',
+  fillStrong: 'rgba(243,237,226,0.14)',
   separator: 'rgba(243,237,226,0.10)',
   text: '#F3EDE2',
   text2: '#B5AE9E',
   text3: '#8C8677',
   tint: '#F3EDE2',
-  brand: '#A9AA86',
+  brand: '#A9B07E',
+  brandSoft: '#2A2E1E',
   onTint: '#141311',
+  gold: '#D2AE78',
+  goldSoft: '#2E271C',
   accent: '#C9A397',
   accentText: '#DDBAAE',
   success: '#9DBB86',
@@ -91,9 +105,12 @@ export function tileFor(t: Theme, id: string) {
   return t.tiles[Math.abs(h) % t.tiles.length];
 }
 
-/** Plus Jakarta Sans (SIL OFL 1.1, bundled via @expo-google-fonts). One family per weight: custom fonts ignore fontWeight. */
+/**
+ * Type: Instrument Serif for display (titles, the look of the day) and Plus Jakarta Sans for everything you read or
+ * tap. Both SIL OFL 1.1, bundled via @expo-google-fonts. One family per weight: custom fonts ignore fontWeight.
+ */
 export const FAMILY: Record<string, string> = { '300': 'PJS_300', '400': 'PJS_400', '500': 'PJS_500', '600': 'PJS_600', '700': 'PJS_700', '800': 'PJS_800', normal: 'PJS_400', bold: 'PJS_700' };
-export const fonts = { display: 'PJS_700', text: 'PJS_400', medium: 'PJS_500', semibold: 'PJS_600', bold: 'PJS_700' };
+export const fonts = { display: 'IS_400', displayItalic: 'IS_400i', text: 'PJS_400', medium: 'PJS_500', semibold: 'PJS_600', bold: 'PJS_700' };
 /** Map a style's fontWeight to the matching bundled family. */
 export function sans<S>(style: S): S {
   const flat = (StyleSheet.flatten(style as never) ?? {}) as Record<string, unknown>;

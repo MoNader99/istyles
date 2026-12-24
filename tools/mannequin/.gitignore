@@ -1,0 +1,6 @@
+# local build environment and MakeHuman source data (CC0, copied from the anny wheel); only the built assets are committed
+.venv/
+.venv-build/
+.uv-cache/
+data/
+out/

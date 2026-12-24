@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, Txt } from './kit';
-const INK = '#1C1B17';
+const INK = '#17160F';
 
 type Toast = { id: number; text: string; kind: 'ok' | 'error' };
 let listener: ((t: Toast) => void) | null = null;

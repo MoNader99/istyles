@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import { useMemo, useState, type ReactNode } from 'react';
+import { ScrollView, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { outfits, profile, wardrobe } from '../../../core/services';
 import { Collage } from '../../../ui/collage';
-import { AuthImage, Btn, Display, Err, Icon, IconBtn, PersonImage, Pressy, Screen, Segmented, Skeleton, TextTabs, Txt, capWidth, gutterFor, haptic, useMeasuredWidth, ease, rise } from '../../../ui/kit';
+import { AuthImage, Btn, Display, Err, Icon, Masthead, PersonImage, Pressy, Screen, Segmented, Skeleton, TextTabs, Txt, capWidth, gutterFor, haptic, useMeasuredWidth, ease, rise } from '../../../ui/kit';
+import { ProfileButton } from '../../../features/profile-button';
 import { STUDIO, space, tileFor, useTheme } from '../../../ui/theme';
 import { Dressing } from '../../../features/tryon/dressing';
 import { PersonRow } from '../../../features/tryon/person-row';
@@ -22,19 +22,24 @@ export default function TryOn() {
   const t = useTheme();
   const qc = useQueryClient();
   const m = useMeasuredWidth();
-  const insets = useSafeAreaInsets();
   const items = useQuery({ queryKey: ['items', 'all'], queryFn: () => wardrobe.list() });
   const consents = useQuery({ queryKey: ['consents'], queryFn: profile.consents });
   const looks = useQuery({ queryKey: ['outfits'], queryFn: outfits.list });
-  const params = useLocalSearchParams<{ outfitId?: string }>();
+  const params = useLocalSearchParams<{ outfitId?: string; garment?: string }>();
   const [mode, setMode] = useState<'piece' | 'outfit'>(params.outfitId ? 'outfit' : 'piece');
   const [outfitId, setOutfitId] = useState<string | undefined>(params.outfitId);
   const [person, setPerson] = useState<string>();
-  const [garment, setGarment] = useState<string>();
+  const [garment, setGarment] = useState<string | undefined>(params.garment);
   const [cat, setCat] = useState('all');
   const [original, setOriginal] = useState(false);
   const tryOn = useTryOn();
-  useEffect(() => { if (params.outfitId) { setMode('outfit'); setOutfitId(params.outfitId); tryOn.reset(); } }, [params.outfitId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Arriving with a look ("Try it on" on a look) or a piece (from its page) selects it.
+  const [seen, setSeen] = useState({ outfitId: params.outfitId, garment: params.garment });
+  if (params.outfitId !== seen.outfitId || params.garment !== seen.garment) {
+    setSeen({ outfitId: params.outfitId, garment: params.garment });
+    if (params.outfitId && params.outfitId !== seen.outfitId) { setMode('outfit'); setOutfitId(params.outfitId); tryOn.reset(); }
+    if (params.garment && params.garment !== seen.garment) { setMode('piece'); setGarment(params.garment); setCat('all'); tryOn.reset(); }
+  }
 
   const consented = consents.data?.BODY_PHOTO_PROCESSING_LOCAL?.granted;
   const ready = useMemo(() => (items.data ?? []).filter((i) => i.status === 'READY'), [items.data]);
@@ -67,12 +72,14 @@ export default function TryOn() {
   const choose = (fn: () => void) => { haptic.select(); fn(); tryOn.reset(); setOriginal(false); };
   const go = () => { if (person) void tryOn.run(person, chosen, mode === 'outfit' ? outfit?.id : undefined); setOriginal(false); };
 
-  const header = (
-    <View testID="tryon-screen" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: Platform.OS === 'android' ? insets.top + space.l : space.l }}>
-      <Display size={two ? 44 : 34}>Fitting room</Display>
-      <IconBtn name="clock.arrow.circlepath" label="Try-on history" testID="tryon-history" onPress={() => router.push('/tryon/history')} />
-    </View>
+  const history = (
+    <Pressy testID="tryon-history" onPress={() => router.push('/tryon/history')} accessibilityRole="button" accessibilityLabel="Try-on history" scaleTo={0.96}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, paddingHorizontal: 14, borderRadius: 999, backgroundColor: t.fill }}>
+      <Icon name="clock.arrow.circlepath" size={14} color={t.text} weight="medium" />
+      <Txt v="footnote" style={{ fontWeight: '600' }}>History</Txt>
+    </Pressy>
   );
+  const header = <Masthead testID="tryon-screen" title="Fitting room" size={two ? 48 : 38} right={<>{history}<ProfileButton /></>} />;
 
   const consent = consents.data && !consented ? (
     <Animated.View entering={FadeInDown.duration(380).easing(ease).withInitialValues(rise)}
@@ -111,10 +118,10 @@ export default function TryOn() {
 
   const cta = (
     <View style={{ gap: space.m, width: stageW }}>
-      <Btn title={mode === 'outfit' ? 'Try the outfit on' : 'Try it on'} busyTitle="Dressing you…" icon="sparkles" testID="tryon-go" onPress={go} busy={tryOn.busy}
+      <Btn title={mode === 'outfit' ? 'Try the look on' : 'Try it on'} busyTitle="Dressing you…" icon="sparkles" testID="tryon-go" onPress={go} busy={tryOn.busy}
         disabled={!consented || !person || !chosen.length} />
       {!tryOn.busy && !res && (!person || !chosen.length) && <Txt v="footnote" color={t.text3} style={{ textAlign: 'center' }}>
-        {!person ? 'Add a photo of you to start.' : mode === 'outfit' ? 'Choose an outfit below.' : 'Choose a piece below.'}</Txt>}
+        {!person ? 'Add a photo of you to start.' : mode === 'outfit' ? 'Choose a look below.' : 'Choose a piece below.'}</Txt>}
       <Err error={tryOn.error} />
       {tryOn.notShown.length > 0 && (tryOn.busy || tryOn.result) && <Txt v="footnote" color={t.text2} testID="tryon-not-shown">Not in this try-on: {tryOn.notShown.join(', ')}</Txt>}
       {res && !tryOn.busy && <>
@@ -157,12 +164,12 @@ export default function TryOn() {
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.l }}>
         <Txt v="headline">Wear</Txt>
         <View style={{ width: 196 }}>
-          <Segmented testID="tryon-mode" value={mode} onChange={(v) => choose(() => setMode(v))} options={[{ value: 'piece', label: 'A piece' }, { value: 'outfit', label: 'An outfit' }]} />
+          <Segmented testID="tryon-mode" value={mode} onChange={(v) => choose(() => setMode(v))} options={[{ value: 'piece', label: 'A piece' }, { value: 'outfit', label: 'A look' }]} />
         </View>
       </View>
       {mode === 'outfit'
         ? looks.isLoading ? rail([0, 1, 2].map((i) => <Skeleton key={i} style={{ width: lookW, height: lookW * 1.1, borderRadius: 20 }} />))
-          : !looks.data?.length ? <Txt v="subhead" color={t.text2}>Save an outfit first, then try the whole look on here.</Txt>
+          : !looks.data?.length ? <Txt v="subhead" color={t.text2}>Save a look first, then try it all on here.</Txt>
             : rail(looks.data.map(outfitThumb))
         : <>
           {cats.length > 2 && <TextTabs items={cats} value={cat} onChange={setCat} inset={!two} />}
@@ -174,7 +181,7 @@ export default function TryOn() {
   );
 
   return (
-    <Screen onLayout={m.onLayout} maxWidth={1180} style={{ gap: two ? 32 : 24 }}>
+    <Screen scrim onLayout={m.onLayout} maxWidth={1180} style={{ gap: two ? 32 : 24 }}>
       {header}
       {consent}
       {two ? (

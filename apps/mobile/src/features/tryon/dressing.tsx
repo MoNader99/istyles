@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, FadeOut, cancelAnimation, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { Txt, ease, rise } from '../../ui/kit';
 
-const INK = '#1C1B17';
+const INK = '#17160F';
 const STEPS = ['Reading your photo', 'Laying out the pieces', 'Dressing you', 'Final touches'];
 const AT = [0, 0.14, 0.34, 0.86];
 
@@ -19,7 +19,7 @@ export function Dressing({ since, pieces, steps = STEPS, usualS, caption }: {
 }) {
   const reduce = useReducedMotion();
   const [h, setH] = useState(0);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(since);
   const sweep = useSharedValue(0);
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(id); }, []);
   useEffect(() => {

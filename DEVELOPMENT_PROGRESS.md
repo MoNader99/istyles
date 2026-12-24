@@ -187,3 +187,24 @@
 - `/lab/tryon` (local only): try-on images with the dress-rule verdict, for fictional lab subjects; the app endpoint
   still never returns a blocked result.
 - Tests: AI 148 passed, 1 skipped.
+
+## 2026-12-25: premium redesign, couple dressing, mannequin without AI (branch `redesign/premium-couple`)
+- App redesign ("quiet luxury": ivory, olive, champagne; dark mode): four tabs Today / Closet / Try on / Couple; item,
+  look, result and profile screens open over the tabs, the profile from one button. While the studio photo is made,
+  the photo shows a moving studio light and four steps, with a note that it can take a while (`studio-stage.tsx`).
+- Couple dressing (Premium, one premium partner covers both): connect with a partner code, see the partner's closet
+  pieces (never photos, measurements or try-ons), send them a look, accept or decline, matching/coordinated looks for
+  both. Couple tab shows how many looks wait. API in `apps/api/src/couple`, `402 {premium: true}` without Premium.
+- Mannequin (`packages/mannequin`, no AI): MakeHuman CC0 body, feminine and masculine bases, 13 calibrated shape
+  sliders (height in cm), 12 body-type presets, 5 finishes; 4 poses (relaxed, easy, hand on hip, stride) fitted to each
+  body at runtime (arms clear of the body, hip hand on the waist, both feet on the floor); three.js viewer with a
+  turntable. Bone frames come from the feminine base (`src/rig-frames.ts`), because Blender's roll is unstable for
+  forward-pointing bones (toes flipped on the male body). `scripts/build-viewer.mjs` writes `assets/viewer.html`
+  and a local playground (`dist/playground`).
+- API for the mannequin: `GET/PUT /v1/me/mannequin` (encrypted), `GET /v1/assets/{id}/fit?kind=` (plain image
+  measuring of a closet piece), `GET /v1/assets/{id}/content?cutout=1` (piece on transparency). Migration
+  `20261224204224_mannequin`.
+- Not done yet: garments on the mannequin (the viewer's `outfit` command does nothing), the mannequin inside the app
+  (WebView screen, body editor), native rebuild for `react-native-webview`, `smoke --ios` and Maestro on the redesign.
+- Tests: mannequin 52 (bodies parse, sliders, presets, subdivision, frames, 10 bodies x 4 poses); API unit 44, e2e 62;
+  API and mannequin tsc clean; mobile typecheck and lint clean.
