@@ -276,3 +276,7 @@
   same external_consent flag covers them (no consent: nothing leaves the PC).
 - Tests: services/ai 184 passed, 1 skipped; apps/api e2e 51/51 (others: never a studio photo, another user's photo
   or the photo itself; mutation-checked), unit 20/20, tsc clean.
+- Real flow on :8100 (946c617, his other 3 photos as others, seed 43): gym OK (mean 0.45, 54 s), beach OK (0.429,
+  47 s), fitting room rejected (its face was pasted back at 0.438 < 0.75), night rejected (mean 0.351; none of his
+  other photos is front-on, so it has only its own close-up). The reject reason now says "pasted face match" when
+  that is the cause (it read "0.438 below 0.42").

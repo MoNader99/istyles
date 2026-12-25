@@ -363,6 +363,14 @@ def test_the_studio_face_comes_from_the_persons_best_photos_and_must_match_all_o
     assert len(jobs[0].images) == 3
     # 0.50 on the photo itself but 0.30 on his other photo: the mean 0.40 is below the bar, so it is not used
     assert r["poses"] == [] and "mean over their photos" in r["rejected"][0]["why"]
+    # the mean passes (0.60 and 0.30: 0.45) but the face was pasted back at 0.60, below 0.75: the reason says so
+    monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g, **_: (g, {"natural": False}))
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **_: {"usable": True, "identity": {"same": True, "score": 0.60}})
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"studio": "true", "seed": "47"},
+                   files=[("person", ("p.png", me)), ("others", ("o1.png", other_me))]).json()
+    assert r["poses"] == [] and r["rejected"][0]["why"] == "pasted face match 0.6 below 0.75 for a studio photo"
+    assert r["rejected"][0]["tip"] == render.FACE_TIP
 
 
 def test_only_front_on_faces_are_face_references(monkeypatch):
