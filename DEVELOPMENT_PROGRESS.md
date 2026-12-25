@@ -220,4 +220,8 @@
 - TripoSG (3D) was looked at and not adopted: the founder declined a new model.
 - The founder's old body photo e592c5e9 is retired (his words: never use it again); his new phone photos from the
   preview app are exported to `.local/founder-media/phone-1225/` for checks.
+- Founder's photos on main, at his request: his 4 real phone photos uploaded as try-on photos with no studio version
+  (API run once with STUDIO_MODEL_ON_UPLOAD=off, then restarted normally). Night street is the newest, so it's the default.
+  The old photo e592c5e9, its studio photo 2875c97e and 3 pose suggestions were deleted with the app's delete
+  (crypto-shred) after the other sessions confirmed none used them.
 - Tests: AI 175 passed, 1 skipped (heavy, opt-in). Spend file $6.59 of $18 (includes other sessions' calls).
