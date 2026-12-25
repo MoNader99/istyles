@@ -33,7 +33,7 @@ const LooksBody = z.object({
   count: z.number().int().min(1).max(8).default(4),
 }).strict();
 
-const PIECE = { id: true, name: true, brand: true, colors: true, status: true, processedAssetId: true, originalAssetId: true,
+const PIECE = { id: true, name: true, brand: true, colors: true, status: true, processedAssetId: true, originalAssetId: true, frontAssetId: true,
                 category: { select: { slug: true, name: true } } } as const;
 const PREMIUM = () => new HttpException({ message: 'Couple dressing is a Premium feature', premium: true }, HttpStatus.PAYMENT_REQUIRED);
 /** A sender may have this many suggestions waiting at once. */

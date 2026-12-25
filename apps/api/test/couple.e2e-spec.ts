@@ -78,7 +78,7 @@ describe('couple dressing', () => {
     expect(piece.processedAssetId).toBeTruthy();
     const closet = (await t.http().get('/v1/couple/closet').set(auth(a.token)).expect(200)).body;
     expect(closet.map((x: { id: string }) => x.id)).toEqual([piece.id]);
-    expect(Object.keys(closet[0]).sort()).toEqual(['brand', 'category', 'colors', 'id', 'name', 'originalAssetId', 'processedAssetId', 'status']);
+    expect(Object.keys(closet[0]).sort()).toEqual(['brand', 'category', 'colors', 'frontAssetId', 'id', 'name', 'originalAssetId', 'processedAssetId', 'status']);
     await t.http().get(`/v1/assets/${piece.originalAssetId}/content`).set(auth(a.token)).expect(200);
     await t.http().get(`/v1/assets/${piece.processedAssetId}/content?w=320`).set(auth(a.token)).expect(200);
 

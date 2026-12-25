@@ -7,8 +7,12 @@ import type { PoseId } from './poses';
 
 export type Backdrop = 'studio' | 'gallery' | 'dusk';
 
-/** A closet piece on the mannequin: its cut-out picture (a file:// or data: URL) and how it was measured. */
-export type WornPiece = { id: string; kind: 'top' | 'outer' | 'dress' | 'bottom' | 'skirt' | 'shoes'; image: string; fit: unknown };
+/**
+ * A closet piece on the mannequin: its cut-out picture (a file:// or data: URL), its front view on an invisible mannequin
+ * when it has one (worn in place of the cut-out), how it was measured (the API's fit) and its AI cut labels when the
+ * closet has them.
+ */
+export type WornPiece = { id: string; kind: 'top' | 'outer' | 'dress' | 'bottom' | 'skirt' | 'shoes'; image: string; front?: string; fit: unknown; labels?: unknown };
 
 export type ViewerCommand =
   | { type: 'shape'; shape: Shape }
@@ -21,4 +25,6 @@ export type ViewerEvent =
   | { type: 'ready' }
   | { type: 'error'; message: string }
   | { type: 'snapshot'; dataUrl: string }
-  | { type: 'busy'; busy: boolean };
+  | { type: 'busy'; busy: boolean }
+  /** after each dressing: the pieces left off because their picture shows a person wearing them, or another piece too */
+  | { type: 'unworn'; ids: string[] };

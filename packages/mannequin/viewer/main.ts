@@ -13,6 +13,8 @@ import type { Backdrop, ViewerCommand, ViewerEvent } from '../src/protocol';
 import { mountDevPanel, type PanelState } from './dev-panel';
 import { fitArms, fitData, fitFeet, type FitData } from './fit-pose';
 import { lowestSole, restBones, soleVertices, stepsToQuaternions } from './pose-math';
+import { Dresser, pickOutfit, type BodyCtx, type WornInput } from './garments';
+import { PhotoDresser, measureBody } from './photos';
 
 type Win = Window & {
   __MQ_ASSETS__?: Partial<Record<Base, string>>;
@@ -147,9 +149,20 @@ const skin = new THREE.MeshPhysicalMaterial({
   sheen: 0.35, sheenRoughness: 0.65, sheenColor: new THREE.Color('#FFFFFF'),
 });
 
+// the body is hidden where clothes cover it (attribute 'covered', 1 = under a piece), so it never shows through
+skin.onBeforeCompile = (sh) => {
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float covered;\nvarying float vCovered;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCovered = covered;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vCovered;')
+    .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vCovered > 0.5) discard;');
+};
+skin.customProgramCacheKey = () => 'mq-skin-v1';
+
 type Body = {
   asset: BodyAsset; sub: Subdivision; mesh: THREE.SkinnedMesh; bones: THREE.Bone[]; coarse: Float32Array; fit: FitData;
-  joints: Float32Array; soles: Uint32Array; restRootY: number;
+  joints: Float32Array; soles: Uint32Array; restRootY: number; cover: Float32Array;
 };
 const bodies: Partial<Record<Base, Body>> = {};
 let body: Body | undefined;
@@ -162,6 +175,7 @@ function makeBody(asset: BodyAsset): Body {
   geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(sub.vertexCount * 3), 3));
   geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sk.index, 4));
   geo.setAttribute('skinWeight', new THREE.BufferAttribute(sk.weight, 4));
+  geo.setAttribute('covered', new THREE.BufferAttribute(new Float32Array(sub.vertexCount), 1));
   geo.setIndex(new THREE.BufferAttribute(sub.index, 1));
   const bones = asset.bones.map((b) => Object.assign(new THREE.Bone(), { name: b.name }));
   asset.bones.forEach((b, i) => { if (b.parent >= 0) bones[b.parent].add(bones[i]); });
@@ -171,12 +185,88 @@ function makeBody(asset: BodyAsset): Body {
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   mesh.bind(new THREE.Skeleton(bones), new THREE.Matrix4());
-  return { asset, sub, mesh, bones, coarse: new Float32Array(asset.position.length), fit: fitData(asset), joints: asset.joints, soles: soleVertices(asset), restRootY: 0 };
+  return { asset, sub, mesh, bones, coarse: new Float32Array(asset.position.length), fit: fitData(asset), joints: asset.joints, soles: soleVertices(asset), restRootY: 0,
+           cover: new Float32Array(asset.vertexCount) };
 }
 
 function restSkeleton(b: Body) {
+  // bone inverses are world matrices: take them with the turntable squared, like the skin's rest positions
+  const spin = turntable.rotation.y;
+  turntable.rotation.y = 0;
+  turntable.updateMatrixWorld(true);
   restBones(b.mesh, b.asset, b.joints);
   b.restRootY = b.bones[0].position.y;
+  turntable.rotation.y = spin;
+  turntable.updateMatrixWorld(true);
+}
+
+// --------------------------------------------------------------------------------------------------------- clothes
+const dresser = new Dresser(turntable, () => { dirty = true; });
+/** Pieces with a picture are worn as that picture (photos.ts); shoes, and pieces whose picture cannot be read, as 3D shells. */
+const photos = new PhotoDresser(turntable, () => { dirty = true; });
+let outfit: WornInput[] = [];
+const ctx = (b: Body): BodyCtx => ({ asset: b.asset, coarse: b.coarse, joints: b.joints, mesh: b.mesh, sub: b.sub });
+function updateCover(b: Body) {
+  dresser.covered(ctx(b), b.cover);
+  photos.covered(ctx(b), b.cover);
+  const attr = b.mesh.geometry.getAttribute('covered') as THREE.BufferAttribute;
+  subdivideValues(b.sub, b.cover, 1, attr.array as Float32Array);
+  attr.needsUpdate = true;
+  dirty = true;
+}
+/** Puts the outfit on this body, then lets the pose make room for it (arms clear of the clothes, soles on shoes). */
+async function dressBody(b: Body, animate = true) {
+  const shown = pickOutfit(outfit);
+  const failed = await photos.load(shown.filter((p) => photos.takes(p)));
+  await dresser.wear(ctx(b), [...shown.filter((p) => !photos.takes(p)), ...failed]);
+  const rejected = bindPhotos(b);
+  if (rejected.length) await dresser.wear(ctx(b), [...dresser.pieces, ...rejected]);
+  updateCover(b);
+  post({ type: 'unworn', ids: photos.refused.map((p) => p.id) });
+  if (body !== b) return;
+  const to = poseTargets(b, poseId);
+  if (animate) { poseFrom = b.bones.map((bn) => bn.quaternion.clone()); poseTo = to; poseT = 0; }
+  else { poseTo = to; applyPoseBlend(1); }
+}
+
+/**
+ * Fits the photo pieces to this body: read standing relaxed, the arms turned to run down their sleeves, the shells
+ * built and bound to the bones there. Returns the pieces whose photo could not be read.
+ */
+function bindPhotos(b: Body): WornInput[] {
+  if (!photos.count) return [];
+  const spin = turntable.rotation.y;
+  turntable.rotation.y = 0;
+  turntable.updateMatrixWorld(true);
+  const saved = b.bones.map((bn) => bn.quaternion.clone());
+  const rootY = b.bones[0].position.y;
+  const put = (q: THREE.Quaternion[]) => { b.bones.forEach((bn, i) => bn.quaternion.copy(q[i])); groundFeet(b); };
+  try {
+    photos.aims = {};
+    put(poseTargets(b, 'relaxed'));
+    const rejected = photos.plan(measureBody(ctx(b)));
+    put(poseTargets(b, 'relaxed'));
+    photos.build(ctx(b), measureBody(ctx(b)));
+    return rejected;
+  } finally {
+    b.bones.forEach((bn, i) => bn.quaternion.copy(saved[i]));
+    b.bones[0].position.y = rootY;
+    turntable.rotation.y = spin;
+    turntable.updateMatrixWorld(true);
+  }
+}
+/** A slider moved: the photo pieces are fitted again once it rests (until then they follow the bones). */
+let photoTimer = 0;
+function refitPhotos(b: Body) {
+  clearTimeout(photoTimer);
+  photoTimer = window.setTimeout(() => {
+    if (body !== b || !photos.count) return;
+    bindPhotos(b);
+    updateCover(b);
+    poseTo = poseTargets(b, poseId);
+    if (poseT >= 1) applyPoseBlend(1);
+    dirty = true;
+  }, 140);
 }
 
 function setShape(b: Body, s: Shape) {
@@ -188,6 +278,8 @@ function setShape(b: Body, s: Shape) {
   pos.needsUpdate = true;
   geo.computeVertexNormals();
   restSkeleton(b);
+  if (body === b && dresser.pieces.length) dresser.reshape(ctx(b));
+  if (body === b && photos.count) refitPhotos(b);
   for (let i = 0; i < b.bones.length; i++) b.bones[i].quaternion.copy(poseNow[i] ?? new THREE.Quaternion());
   groundFeet(b);
   dirty = true;
@@ -211,6 +303,19 @@ const noFit = new URLSearchParams(location.search).has('nofit');
 function poseTargets(b: Body, id: PoseId) {
   const pose = poseById(id);
   const steps: PoseSteps = { ...(poseNone ? {} : pose.bones), ...urlSteps };
+  // a photo sleeve is a shell over the front and back of its arm: a hand on the hip keeps the upper arm's twist small
+  if (id === 'hand-hip' && body === b && photos.sleeved) {
+    for (const name of ['upperarm_l', 'upperarm_r']) {
+      const list = steps[name];
+      if (list) steps[name] = list.map(([axis, deg]) => [axis, axis === 'y' ? deg * 0.4 : deg] as [typeof axis, number]);
+    }
+  }
+  // a long skirt, dress or coat (photo-dressed) keeps a stride short: it hangs from the hips and cannot follow a leg far
+  if (id === 'stride' && body === b && photos.long) {
+    for (const [name, list] of Object.entries(steps)) {
+      if (list && /^(pelvis|thigh|calf|foot|ball)_?/.test(name)) steps[name] = list.map(([axis, deg]) => [axis, deg * 0.35] as [typeof axis, number]);
+    }
+  }
   const q = stepsToQuaternions(b.asset, b.joints, steps);
   // one set of angles for every body: arms hang clear of this body's hips, a hip hand finds this body's waist.
   // The fit reads the body in its own frame, so the turntable is squared for it.
@@ -218,7 +323,10 @@ function poseTargets(b: Body, id: PoseId) {
   const spin = turntable.rotation.y;
   turntable.rotation.y = 0;
   turntable.updateMatrixWorld(true);
-  try { return fitFeet(b.mesh, b.asset, b.coarse, b.joints, b.soles, fitArms(b.mesh, b.asset, b.coarse, b.fit, q, pose.arms), pose.feet); }
+  const dressed = body === b && (dresser.pieces.length > 0 || photos.count > 0);
+  const room = dressed ? { ...dresser.armRoom(), hipOut: Math.max(dresser.hipOut, photos.hipOut), aim: photos.aims } : undefined;
+  if (room) room.sleeve = Math.max(room.sleeve, photos.sleeveRoom);
+  try { return fitFeet(b.mesh, b.asset, b.coarse, b.joints, b.soles, fitArms(b.mesh, b.asset, b.coarse, b.fit, q, pose.arms, room), pose.feet); }
   finally { turntable.rotation.y = spin; turntable.updateMatrixWorld(true); }
 }
 
@@ -249,7 +357,7 @@ function groundFeet(b: Body) {
   b.bones[0].position.y = b.restRootY;
   b.mesh.updateMatrixWorld(true);
   const minY = lowestSole(b.mesh, b.asset, b.coarse, b.soles);
-  if (Number.isFinite(minY)) b.bones[0].position.y = b.restRootY - minY;
+  if (Number.isFinite(minY)) b.bones[0].position.y = b.restRootY - minY + (body === b ? dresser.soleLift : 0);
   b.mesh.updateMatrixWorld(true);
 }
 
@@ -335,6 +443,8 @@ async function show(s: Shape) {
   }
   shapeNow = s;
   skin.color.set(TONES[s.tone].hex);
+  const switched = (dresser.pieces.length > 0 && dresser.boundTo !== b.mesh) || (photos.count > 0 && photos.boundTo !== b.mesh);
+  if (switched) { dresser.clear(); photos.clear(); }
   if (first || poseTo.length !== b.bones.length) {
     setShape(b, s);
     poseTo = poseTargets(b, poseId);
@@ -345,6 +455,7 @@ async function show(s: Shape) {
   // pose steps that twist about a bone depend on the shape's bone directions
   poseTo = poseTargets(b, poseId);
   if (poseT >= 1) applyPoseBlend(1);
+  if ((switched || (first && outfit.length)) && outfit.length) await dressBody(b, false);
   if (first) frame(heightOf(), false);
   else if (Math.abs(heightOf() - framedHeight) > 0.004) frame(heightOf(), true, true); // taller or shorter: keep it all in view
 }
@@ -366,7 +477,10 @@ function handle(c: ViewerCommand) {
         post({ type: 'snapshot', dataUrl: renderer.domElement.toDataURL('image/jpeg', 0.9) });
         break;
       }
-      case 'outfit': break; // garments: next milestone
+      case 'outfit':
+        outfit = Array.isArray(c.pieces) ? (c.pieces as WornInput[]) : [];
+        if (body) await dressBody(body);
+        break;
     }
     dirty = true;
   }).catch((e) => { post({ type: 'error', message: String(e?.message ?? e) }); win.__mq!.error = String(e); });

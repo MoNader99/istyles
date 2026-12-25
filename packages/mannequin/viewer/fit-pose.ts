@@ -11,12 +11,18 @@ import { poseAxes } from '../src/rig';
 import { lowestSole } from './pose-math';
 
 const ARM_BONE = /^(upperarm|lowerarm|hand|thumb_\d\d|index_\d\d|middle_\d\d|ring_\d\d|pinky_\d\d)_(l|r)$/;
-const BODY_VERTS = 13380;
+export const BODY_VERTS = 13380;
 /** The gap a hanging arm keeps from the body at its closest point, metres. */
 const GAP = 0.01;
 const TURN_MIN = THREE.MathUtils.degToRad(-12), TURN_MAX = THREE.MathUtils.degToRad(30);
 
 export type FitData = { arm: Record<'l' | 'r', Uint32Array>; body: Uint32Array; bone: Record<string, number> };
+/** What the clothes add: shells the arms must clear, how much a sleeve thickens the arm, how far out a hip hand rests. */
+export type Room = {
+  sleeve: number; hipOut: number; obstacles: { pos: Float32Array; skinI: Uint8Array; skinW: Float32Array }[];
+  /** a hanging arm's angle from straight down (radians, outward), set by the sleeve it wears: the arm runs down the sleeve */
+  aim?: Partial<Record<'l' | 'r', number>>;
+};
 
 export function fitData(asset: BodyAsset): FitData {
   const side = asset.bones.map((b) => ARM_BONE.exec(b.name)?.[2] as 'l' | 'r' | undefined);
@@ -40,7 +46,7 @@ export function fitData(asset: BodyAsset): FitData {
 
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 /** One coarse vertex, skinned with the bones' current world matrices. */
-function skinned(v: number, coarse: Float32Array, asset: BodyAsset, sk: THREE.Skeleton, out: THREE.Vector3) {
+export function skinned(v: number, coarse: Float32Array, asset: BodyAsset, sk: THREE.Skeleton, out: THREE.Vector3) {
   out.set(0, 0, 0);
   for (let k = 0; k < 4; k++) {
     const w = asset.skinWeight[v * 4 + k];
@@ -53,11 +59,25 @@ function skinned(v: number, coarse: Float32Array, asset: BodyAsset, sk: THREE.Sk
   return out;
 }
 
+/** A vertex of another skinned shape (a garment's coarse shell), with the bones' current world matrices. */
+function skinnedAt(pos: Float32Array, skinI: Uint8Array, skinW: Float32Array, i: number, sk: THREE.Skeleton, out: THREE.Vector3) {
+  out.set(0, 0, 0);
+  for (let k = 0; k < 4; k++) {
+    const w = skinW[i * 4 + k];
+    if (!w) continue;
+    const b = skinI[i * 4 + k];
+    _m.multiplyMatrices(sk.bones[b].matrixWorld, sk.boneInverses[b]);
+    _p.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]).applyMatrix4(_m);
+    out.addScaledVector(_p, w);
+  }
+  return out;
+}
+
 /**
  * Adjusts `target` (one rotation per bone) for the body in `mesh`. `root` is the skeleton's top bone, whose parent
  * holds the mesh's transform.
  */
-export function fitArms(mesh: THREE.SkinnedMesh, asset: BodyAsset, coarse: Float32Array, data: FitData, target: THREE.Quaternion[], arms: Record<'l' | 'r', ArmRole>) {
+export function fitArms(mesh: THREE.SkinnedMesh, asset: BodyAsset, coarse: Float32Array, data: FitData, target: THREE.Quaternion[], arms: Record<'l' | 'r', ArmRole>, room?: Room) {
   const sk = mesh.skeleton, bones = sk.bones;
   const saved = bones.map((b) => b.quaternion.clone());
   bones.forEach((b, i) => b.quaternion.copy(target[i]));
@@ -67,12 +87,15 @@ export function fitArms(mesh: THREE.SkinnedMesh, asset: BodyAsset, coarse: Float
   const cellL = new Map<number, number>(), cellR = new Map<number, number>();
   const key = (y: number, z: number) => Math.floor(y / 0.01) * 4096 + Math.floor(z / 0.02) + 2048;
   const v3 = new THREE.Vector3();
-  for (const v of data.body) {
-    skinned(v, coarse, asset, sk, v3);
-    const k = key(v3.y, v3.z);
-    if (v3.x > 0.02) { if (!(cellL.get(k)! >= v3.x)) cellL.set(k, v3.x); }
-    else if (v3.x < -0.02) { if (!(cellR.get(k)! <= v3.x)) cellR.set(k, v3.x); }
-  }
+  const mark = (p: THREE.Vector3) => {
+    const k = key(p.y, p.z);
+    if (p.x > 0.02) { if (!(cellL.get(k)! >= p.x)) cellL.set(k, p.x); }
+    else if (p.x < -0.02) { if (!(cellR.get(k)! <= p.x)) cellR.set(k, p.x); }
+  };
+  for (const v of data.body) mark(skinned(v, coarse, asset, sk, v3));
+  // the clothes on the torso and hips count as body
+  for (const o of room?.obstacles ?? []) for (let i = 0; i < o.pos.length / 3; i++) mark(skinnedAt(o.pos, o.skinI, o.skinW, i, sk, v3));
+  const want = GAP + (room?.sleeve ?? 0);
   const S = new THREE.Vector3(), a = new THREE.Vector3();
   for (const s of ['l', 'r'] as const) {
     const up = bones[data.bone[`upperarm_${s}`]], fore = bones[data.bone[`lowerarm_${s}`]], hand = bones[data.bone[`hand_${s}`]];
@@ -81,7 +104,23 @@ export function fitArms(mesh: THREE.SkinnedMesh, asset: BodyAsset, coarse: Float
     if (arms[s] === 'hang') {
       const cells = s === 'l' ? cellL : cellR;
       const base = target[data.bone[`upperarm_${s}`]].clone();
-      let turn = 0;
+      // turn about the body's forward axis in the parent's space (rest frames are the world's)
+      const setTurn = (t: number) => {
+        up.quaternion.copy(_q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sign * t)).multiply(base);
+        up.updateMatrixWorld(true);
+      };
+      let turn = 0, least = TURN_MIN;
+      const aim = room?.aim?.[s];
+      if (aim !== undefined) {
+        // down the middle of its sleeve: shoulder to wrist at the sleeve's angle; never closer to the body than that
+        for (let it = 0; it < 3; it++) {
+          const W = hand.getWorldPosition(new THREE.Vector3());
+          const now = Math.atan2(sign * (W.x - S.x), S.y - W.y);
+          turn = THREE.MathUtils.clamp(turn + aim - now, TURN_MIN, TURN_MAX);
+          setTurn(turn);
+        }
+        least = turn;
+      }
       for (let it = 0; it < 5; it++) {
         let gap = Infinity, reach = 0.3;
         for (const v of data.arm[s]) {
@@ -95,13 +134,11 @@ export function fitArms(mesh: THREE.SkinnedMesh, asset: BodyAsset, coarse: Float
           }
         }
         if (!Number.isFinite(gap)) break;
-        const step = (GAP - gap) / Math.max(reach, 0.1);
-        const next = THREE.MathUtils.clamp(turn + step, TURN_MIN, TURN_MAX);
+        const step = (want - gap) / Math.max(reach, 0.1);
+        const next = THREE.MathUtils.clamp(turn + step, least, TURN_MAX);
         if (Math.abs(next - turn) < 0.002) break;
         turn = next;
-        // turn about the body's forward axis in the parent's space (rest frames are the world's)
-        up.quaternion.copy(_q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sign * turn)).multiply(base);
-        up.updateMatrixWorld(true);
+        setTurn(turn);
       }
     } else {
       // palm on the waist: wrist target from the contact vertex, then a two-bone IK keeping the elbow's side
@@ -109,7 +146,7 @@ export function fitArms(mesh: THREE.SkinnedMesh, asset: BodyAsset, coarse: Float
       if (s === 'r') P.copy(skinned(mirrorVertex(asset, HIP_CONTACT.vertex), coarse, asset, sk, new THREE.Vector3()));
       const [ox, oy, oz] = HIP_CONTACT.offset;
       const pelvis = bones[data.bone['pelvis']].getWorldQuaternion(new THREE.Quaternion());
-      const wt = new THREE.Vector3(sign * ox, oy, oz).applyQuaternion(pelvis).add(P);
+      const wt = new THREE.Vector3(sign * (ox + (room?.hipOut ?? 0)), oy, oz + (room?.hipOut ?? 0) * 0.3).applyQuaternion(pelvis).add(P);
       const E0 = fore.getWorldPosition(new THREE.Vector3()), W0 = hand.getWorldPosition(new THREE.Vector3());
       const la = E0.distanceTo(S), lb = W0.distanceTo(E0);
       const toT = wt.clone().sub(S);

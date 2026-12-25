@@ -308,6 +308,9 @@ importers:
       '@expo-google-fonts/plus-jakarta-sans':
         specifier: ^0.4.2
         version: 0.4.2
+      '@istyles/mannequin':
+        specifier: workspace:*
+        version: link:../../packages/mannequin
       '@tanstack/react-query':
         specifier: ^5.108.9
         version: 5.108.9(@types/react@19.3.4)(react@19.3.0)

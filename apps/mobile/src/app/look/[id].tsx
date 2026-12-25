@@ -37,10 +37,8 @@ export default function LookDetail() {
   const [open, setOpen] = useState(false);
   const [person, setPerson] = useState<string>();
   const [original, setOriginal] = useState(false);
-  const want = useRef(false); // "Try it on" was tapped before a photo was chosen
   const tryOn = useTryOn();
-  const go = (p: string) => { if (!o) return; want.current = false; void tryOn.run(p, o.items.map((x) => x.wardrobeItemId), o.id); };
-  useEffect(() => { if (want.current && person && o) go(person); }, [person, o]); // eslint-disable-line react-hooks/exhaustive-deps
+  const photos = useQuery({ queryKey: ['bodyPhotos'], queryFn: profile.bodyPhotos });
   const [sel, setSel] = useState<string>();
   const res = tryOn.result?.results.find((r) => r.id === sel) ?? tryOn.result?.results.at(-1);
   const consented = !!consents.data?.BODY_PHOTO_PROCESSING_LOCAL?.granted;
@@ -56,8 +54,7 @@ export default function LookDetail() {
     if (!o) return;
     haptic.tap();
     if (!consented) { await profile.setConsent('BODY_PHOTO_PROCESSING_LOCAL', true); await qc.invalidateQueries({ queryKey: ['consents'] }); }
-    setOpen(true); setOriginal(false);
-    if (person) go(person); else want.current = true; // the photo row picks your photo once it shows
+    setOpen(true); setOriginal(false); // nothing runs yet: the user sees and chooses which photo of them is used
   };
   const auto = useRef(false);
   useEffect(() => { if (autoTry === '1' && o && consents.data && !auto.current) { auto.current = true; void start(); } }, [autoTry, o, consents.data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -71,10 +68,15 @@ export default function LookDetail() {
         {res && !original
           ? <Animated.View key={res.id} entering={FadeIn.duration(500)} style={{ flex: 1 }}><PersonImage assetId={res.assetId} style={{ flex: 1, borderRadius: 0 }} /></Animated.View>
           : person ? <PersonImage assetId={person} style={{ flex: 1, borderRadius: 0 }} />
-            : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: space.m }}>
-              <Display size={26} style={{ textAlign: 'center' }}>First, a photo of you</Display>
-              <Btn size="m" title="Add your photo" icon="camera" onPress={() => router.push({ pathname: '/capture', params: { kind: 'person' } })} />
-            </View>}
+            : photos.data?.length
+              ? <View testID="look-choose-photo" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: space.s }}>
+                <Display size={26} style={{ textAlign: 'center' }}>Which photo of you?</Display>
+                <Txt v="subhead" color={t.text2} style={{ textAlign: 'center' }}>Choose one below, then try the look on.</Txt>
+              </View>
+              : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: space.m }}>
+                <Display size={26} style={{ textAlign: 'center' }}>First, a photo of you</Display>
+                <Btn size="m" title="Add your photo" icon="camera" onPress={() => router.push({ pathname: '/capture', params: { kind: 'person' } })} />
+              </View>}
         {res && !original && <ResultBadge isMock={res.isMock} />}
         {tryOn.busy && <Dressing since={tryOn.since} pieces={tryOn.pieces} />}
       </View>
@@ -85,7 +87,7 @@ export default function LookDetail() {
         <ResultActions res={res} original={original} onToggleOriginal={() => setOriginal((x) => !x)} />
         <TryOnChangeBox resultId={res.id} onChanged={async () => { await tryOn.refresh(); setSel(undefined); setOriginal(false); }} />
       </>}
-      <PersonRow value={person} onChange={(p) => { setPerson(p); tryOn.reset(); }} bleed={two ? 0 : g} />
+      <PersonRow value={person} onChange={(p) => { setPerson(p); tryOn.reset(); }} bleed={two ? 0 : g} pick="only" />
       {!tryOn.busy && <Btn title={res ? 'Try again with this photo' : 'Try the look on'} icon="sparkles" kind={res ? 'secondary' : 'primary'} testID="outfit-tryon-go"
         disabled={!person} onPress={() => { setOriginal(false); void tryOn.run(person!, o.items.map((x) => x.wardrobeItemId), o.id); }} />}
     </Animated.View>

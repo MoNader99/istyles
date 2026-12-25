@@ -124,6 +124,7 @@ enum AssetKind {
   TRYON_RESULT
   BODY_POSE_SUGGESTION // AI pose suggestion of a body photo; becomes BODY_PHOTO_TRYON when the user keeps it
   BODY_PHOTO_ORIGINAL // the user's own upload once its AI studio photo replaced it as the try-on photo; kept, not listed
+  GARMENT_FRONT // the piece alone seen from the front as if on an invisible mannequin, transparent background; the mannequin wears it
 }
 
 enum AssetStatus {
@@ -225,6 +226,7 @@ model WardrobeItem {
   status           ItemStatus        @default(PROCESSING)
   originalAssetId  String?           @db.Uuid
   processedAssetId String?           @db.Uuid
+  frontAssetId     String?           @db.Uuid // GARMENT_FRONT: the piece on an invisible mannequin, for the mannequin
   sourceUrlId      String?           @db.Uuid
   variantId        String?           @db.Uuid
   priceMinor       Int?

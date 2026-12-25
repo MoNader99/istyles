@@ -20,7 +20,7 @@ const LookBody = z.object({
   note: z.string().max(500).optional(),
 }).strict().refine((b) => b.outfitId || b.tryOnResultId, 'outfitId or tryOnResultId required');
 
-const include = { items: { orderBy: { position: 'asc' as const }, include: { item: { select: { id: true, name: true, processedAssetId: true, originalAssetId: true, colors: true, category: { select: { slug: true, name: true } } } } } } };
+const include = { items: { orderBy: { position: 'asc' as const }, include: { item: { select: { id: true, name: true, processedAssetId: true, originalAssetId: true, frontAssetId: true, colors: true, category: { select: { slug: true, name: true } } } } } } };
 
 @ApiTags('outfits')
 @ApiBearerAuth()

@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { bootTestApp, newUser, resetDb, testJpeg } from './helpers.js';
 import { JobsService } from '../src/jobs/jobs.service.js';
+import { AssetsService } from '../src/assets/assets.service.js';
 
 const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
 type U = Awaited<ReturnType<typeof newUser>>;
@@ -91,6 +92,42 @@ describe('mannequin', () => {
     await t.http().get(`/v1/assets/${body.id}/content?cutout=1`).set(auth(a.token)).expect(404);
   });
 
+  it('wears a piece’s front view: listed with it, read by its owner and partner with its transparency, removed with it', async () => {
+    const a = await newUser(t.app), b = await newUser(t.app), stranger = await newUser(t.app);
+    await premium(b);
+    const code = (await t.http().get('/v1/couple').set(auth(b.token)).expect(200)).body.code;
+    await t.http().post('/v1/couple/link').set(auth(a.token)).send({ code }).expect(200);
+    const piece = await addPiece(b) as { id?: string; originalAssetId: string; processedAssetId: string };
+    const itemId = (await t.db.wardrobeItem.findFirstOrThrow({ where: { userId: b.id, originalAssetId: piece.originalAssetId } })).id;
+    // SCENARIO front view: the trousers alone on transparency
+    const png = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300">' +
+      '<path d="M50,10 L150,10 L150,290 L107,290 L100,90 L93,290 L50,290 Z" fill="#2B3A55"/></svg>')).png().toBuffer();
+    const assets = t.app.get(AssetsService);
+    const front = await assets.storeSanitized(b.id, 'GARMENT_FRONT', png, 'image/png', 200, 300);
+    await t.db.wardrobeItem.update({ where: { id: itemId }, data: { frontAssetId: front.id } });
+
+    const listed = (await t.http().get('/v1/wardrobe/items').set(auth(b.token)).expect(200)).body as { id: string; frontAssetId: string | null }[];
+    expect(listed.find((i) => i.id === itemId)?.frontAssetId).toBe(front.id);
+    const look = (await t.http().post('/v1/outfits').set(auth(b.token)).send({ name: 'SCENARIO look', itemIds: [itemId] }).expect(201)).body;
+    expect(look.items[0].item.frontAssetId).toBe(front.id);
+    // the size the app asks for, as WebP with its transparency kept
+    const got = await t.http().get(`/v1/assets/${front.id}/content?w=960`).set(auth(b.token)).buffer(true)
+      .parse((res, cb) => { const c: Buffer[] = []; res.on('data', (d: Buffer) => c.push(d)); res.on('end', () => cb(null, Buffer.concat(c))); })
+      .expect(200);
+    expect(got.headers['content-type']).toBe('image/webp');
+    const { data } = await sharp(got.body as Buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect(data[3]).toBe(0);                                                    // the corner stays transparent
+    await t.http().get(`/v1/assets/${front.id}/content?w=960`).set(auth(a.token)).expect(200);   // the partner
+    await t.http().get(`/v1/assets/${front.id}/content?w=960`).set(auth(stranger.token)).expect(404);
+    // a front view no piece holds is not the partner's to see
+    const loose = await assets.storeSanitized(b.id, 'GARMENT_FRONT', await sharp(png).flop().png().toBuffer(), 'image/png', 200, 300);
+    await t.http().get(`/v1/assets/${loose.id}/content`).set(auth(a.token)).expect(404);
+    // removing the piece removes its front view too
+    await t.http().delete(`/v1/wardrobe/items/${itemId}`).set(auth(b.token)).expect(204);
+    expect((await t.db.asset.findUniqueOrThrow({ where: { id: front.id } })).status).toBe('DELETED');
+    await t.http().get(`/v1/assets/${front.id}/content`).set(auth(b.token)).expect(404);
+  });
+
   it('keeps the user’s own body shape, encrypted and private', async () => {
     const u = await newUser(t.app), other = await newUser(t.app);
     expect((await t.http().get('/v1/me/mannequin').set(auth(u.token)).expect(200)).body).toEqual({ shape: null });
@@ -115,5 +152,20 @@ describe('mannequin', () => {
     const { height: _drop, ...missing } = SHAPE;
     await t.http().put('/v1/me/mannequin').set(auth(u.token)).send(missing).expect(400);
     expect((await t.http().get('/v1/me/mannequin').set(auth(u.token)).expect(200)).body).toEqual({ shape: null });
+  });
+  it('serves the viewer page and the CC0 body meshes without sign-in, and nothing outside their folder', async () => {
+    const page = await t.http().get('/mannequin/viewer.html').expect(200);
+    expect(page.headers['content-type']).toMatch(/^text\/html/);
+    expect(page.text).toContain('<script');
+    for (const base of ['feminine', 'masculine']) {
+      const bin = await t.http().get(`/mannequin/body-${base}.bin`).buffer(true).parse((res, cb) => {
+        const parts: Buffer[] = []; res.on('data', (c: Buffer) => parts.push(c)); res.on('end', () => cb(null, Buffer.concat(parts)));
+      }).expect(200);
+      expect((bin.body as Buffer).length).toBeGreaterThan(1_000_000);
+    }
+    await t.http().get('/mannequin/').expect(404);                          // no folder listing
+    await t.http().get('/mannequin/%2e%2e/package.json').expect(404);      // no way out of the folder
+    await t.http().get('/mannequin/..%2fpackage.json').expect(404);
+    await t.http().get('/mannequin/missing.bin').expect(404);
   });
 });

@@ -22,9 +22,12 @@ export class MockAiProvider implements AiProvider {
     const { dominant } = await sharp(image).stats();
     const { width = 1, height = 1 } = await sharp(image).metadata();
     const ratio = height / width;
+    const category = ratio > 1.6 ? 'dresses' : ratio > 1.15 ? 'bottoms' : 'tops'; // crude heuristic, labeled mock
+    const color = nameColor(dominant.r, dominant.g, dominant.b);
     return {
-      category: ratio > 1.6 ? 'dresses' : ratio > 1.15 ? 'bottoms' : 'tops', // crude heuristic, labeled mock
-      colors: [nameColor(dominant.r, dominant.g, dominant.b)],
+      name: `${color[0].toUpperCase()}${color.slice(1)} ${{ dresses: 'dress', bottoms: 'trousers', tops: 'top' }[category]} (mock)`,
+      category,
+      colors: [color],
       pattern: 'solid',
       attributes: { source: 'mock-heuristic' },
       confidence: 0.2,

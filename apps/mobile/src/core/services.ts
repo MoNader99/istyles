@@ -1,7 +1,8 @@
 import * as Crypto from 'expo-crypto';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { api, uploadImage } from './api';
-import type { BaseLayer, Category, CoupleLooks, CoupleMode, CoupleStatus, ImportPreview, Job, Me, Outfit, PartnerSuggestion, Piece, Plan, PoseId, Quota, TryOnEntry, TryOnRequest, WardrobeItem } from './types';
+import type { Shape, WornKind } from '@istyles/mannequin';
+import { api, imageDataUrl, uploadImage } from './api';
+import type { BaseLayer, Category, CoupleLooks, CoupleMode, CoupleStatus, ImportPreview, Job, Me, Outfit, PartnerSuggestion, Piece, Plan, PoseId, Quota, TodayFeed, TryOnEntry, TryOnRequest, WardrobeItem } from './types';
 
 export type Picked = { uri: string; mimeType?: string; fileName?: string | null };
 const file = (p: Picked) => ({ uri: p.uri, mimeType: p.mimeType, name: p.fileName ?? 'image.jpg' });
@@ -86,6 +87,7 @@ export const ai = {
   archiveTryOn: (id: string) => api<{ id: string; archivedAt: string | null }>(`/tryon/${id}/archive`, { method: 'POST' }),
   unarchiveTryOn: (id: string) => api<{ id: string; archivedAt: string | null }>(`/tryon/${id}/unarchive`, { method: 'POST' }),
   /** Today's look, picked on the server, and its try-on (rendered ahead of time on the home PC). */
+  feed: () => api<TodayFeed>('/today/feed'),
   today: () => api<{ day: number; outfit: { id: string } | null; tryOn: { id: string; status: 'PENDING' | 'COMPLETED' } | null; reason: string | null }>('/today'),
   removeTryOn: (id: string) => api<void>(`/tryon/${id}`, { method: 'DELETE' }),
   job: (id: string) => api<Job>(`/jobs/${id}`),
@@ -143,3 +145,18 @@ export async function waitForJob(id: string, { intervalMs = 1000, deadlineMs = 3
     await new Promise((r) => setTimeout(r, intervalMs));
   }
 }
+
+/** The user's mannequin body: a shape from the character sliders, and the preset it started from. */
+export type MannequinShape = Shape & { preset?: string };
+
+/** The mannequin (no AI): the user's own body shape (private), and closet pieces measured and cut out for it. */
+export const mannequin = {
+  shape: () => api<{ shape: MannequinShape | null }>('/me/mannequin'),
+  setShape: (s: MannequinShape) => api<{ shape: MannequinShape }>('/me/mannequin', { method: 'PUT', body: s }),
+  /** Where the piece's shoulders, sleeves, hem, waist and legs are in its picture, for this kind of piece. */
+  fit: (assetId: string, kind: WornKind) => api<unknown>(`/assets/${assetId}/fit?kind=${kind}`),
+  /** The piece alone on transparency, for the viewer page. */
+  cutout: (assetId: string) => imageDataUrl(`/assets/${assetId}/content?cutout=1&w=640`),
+  /** The piece's front view on an invisible mannequin (already on transparency). */
+  front: (assetId: string) => imageDataUrl(`/assets/${assetId}/content?w=960`),
+};

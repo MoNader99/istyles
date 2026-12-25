@@ -8,27 +8,33 @@ import { Icon, PersonImage, Pressy, Skeleton, Spinner, Txt, haptic } from '../..
 import { useStudioMaking } from '../studio-pending';
 import { space, useTheme } from '../../ui/theme';
 
-/** Keeps a chosen photo of the user valid: starts on the newest, follows new captures, drops deleted ones. */
-export function usePerson(value: string | undefined, onChange: (id: string | undefined) => void) {
+/**
+ * Keeps a chosen photo of the user valid: follows new captures and drops deleted ones. pick 'newest' starts on the
+ * newest photo; 'only' picks one by itself only when there is just one, so the user chooses which photo is used.
+ */
+export function usePerson(value: string | undefined, onChange: (id: string | undefined) => void, pick: 'newest' | 'only' = 'newest') {
   const photos = useQuery({ queryKey: ['bodyPhotos'], queryFn: profile.bodyPhotos });
   useEffect(() => {
     if (!photos.data) return;
-    if (!value || !photos.data.some((p) => p.id === value)) onChange(photos.data[0]?.id);
-  }, [photos.data, value, onChange]);
+    if (value && photos.data.some((p) => p.id === value)) return;
+    if (pick === 'newest' || photos.data.length === 1) onChange(photos.data[0]?.id);
+    else if (value) onChange(undefined); // the chosen photo was deleted: choose again
+  }, [photos.data, value, onChange, pick]);
   useEffect(() => captureResult.on((r) => { if (r.kind === 'person') onChange(r.assetId); }), [onChange]);
   return photos;
 }
 
 /** "You": your photos as small portraits, the chosen one ringed, an add tile first. Managing them lives in Me. */
-export function PersonRow({ value, onChange, bleed = 0 }: { value?: string; onChange: (id: string | undefined) => void; bleed?: number }) {
+export function PersonRow({ value, onChange, bleed = 0, pick = 'newest' }: { value?: string; onChange: (id: string | undefined) => void; bleed?: number; pick?: 'newest' | 'only' }) {
   const t = useTheme();
-  const photos = usePerson(value, onChange);
+  const photos = usePerson(value, onChange, pick);
+  const choosing = !value && (photos.data?.length ?? 0) > 1;
   const making = useStudioMaking();
   const w = 64;
   return (
     <View style={{ gap: space.s }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <Txt v="headline">You</Txt>
+        <Txt v="headline" testID={choosing ? 'person-choose' : undefined}>{choosing ? 'Choose a photo of you' : 'You'}</Txt>
         <View style={{ flexDirection: 'row', gap: space.l }}>
           {value && <Txt v="footnote" color={t.text2} onPress={() => router.push({ pathname: '/tryon/poses', params: { person: value } })} accessibilityRole="button" testID="person-new-poses" suppressHighlighting>New poses</Txt>}
           <Txt v="footnote" color={t.text2} onPress={() => router.push('/profile/photos')} accessibilityRole="button" testID="person-manage" suppressHighlighting>Manage</Txt>

@@ -17,6 +17,7 @@ export const ANDROID_SYMBOL: Record<string, AndroidSymbol> = {
   "arrow.down.circle": "download",
   "arrow.triangle.2.circlepath": "sync",
   "bookmark": "bookmark",
+  "bookmark.fill": "bookmark",
   "camera": "photo_camera",
   "camera.viewfinder": "center_focus_strong",
   "checkmark": "check",

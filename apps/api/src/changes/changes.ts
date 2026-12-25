@@ -180,9 +180,12 @@ export class ChangesService implements OnModuleInit {
     } else if (p.kind === 'item') {
       const made = await this.assets.storeSanitized(userId, 'GARMENT_PROCESSED', clean.data, clean.mimeType, clean.width, clean.height);
       fresh(made);
-      const moved = await this.db.wardrobeItem.updateMany({ where: { id: p.itemId, userId, processedAssetId: oldAssetId }, data: { processedAssetId: made.id } });
+      const front = (await this.db.wardrobeItem.findFirst({ where: { id: p.itemId, userId }, select: { frontAssetId: true } }))?.frontAssetId;
+      // the front view was drawn from the old picture: the mannequin wears the changed cut-out until a new front is made
+      const moved = await this.db.wardrobeItem.updateMany({ where: { id: p.itemId, userId, processedAssetId: oldAssetId }, data: { processedAssetId: made.id, frontAssetId: null } });
       if (!moved.count) { await this.assets.deleteOwned(userId, made.id); throw new PermanentJobError('This piece changed while the picture was being made.'); }
       await this.assets.deleteOwned(userId, oldAssetId).catch(() => undefined);
+      if (front) await this.assets.deleteOwned(userId, front).catch(() => undefined);
       assetId = made.id;
     } else {
       const still = await this.db.asset.findFirst({ where: { id: oldAssetId, userId, status: 'ACTIVE' } });

@@ -76,9 +76,9 @@ export class AssetsService {
   async getReadable(viewerId: string, id: string) {
     const own = await this.db.asset.findFirst({ where: { id, userId: viewerId, status: 'ACTIVE' } });
     if (own) return own;
-    const a = await this.db.asset.findFirst({ where: { id, status: 'ACTIVE', kind: { in: ['GARMENT_ORIGINAL', 'GARMENT_PROCESSED'] } } });
+    const a = await this.db.asset.findFirst({ where: { id, status: 'ACTIVE', kind: { in: ['GARMENT_ORIGINAL', 'GARMENT_PROCESSED', 'GARMENT_FRONT'] } } });
     if (a && (await partnerOf(this.db, viewerId)) === a.userId) {
-      const piece = await this.db.wardrobeItem.count({ where: { userId: a.userId, OR: [{ originalAssetId: a.id }, { processedAssetId: a.id }] } });
+      const piece = await this.db.wardrobeItem.count({ where: { userId: a.userId, OR: [{ originalAssetId: a.id }, { processedAssetId: a.id }, { frontAssetId: a.id }] } });
       if (piece) return a;
     }
     throw new NotFoundException('Asset not found');

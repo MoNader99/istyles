@@ -4,6 +4,7 @@ import { bootTestApp, newUser, resetDb, testJpeg } from './helpers.js';
 import { JobsService } from '../src/jobs/jobs.service.js';
 import { resetEnvForTests } from '../src/config/env.js';
 import { NEW_PHOTO_TIP } from '../src/changes/changes.js';
+import { AssetsService } from '../src/assets/assets.service.js';
 
 const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
 
@@ -51,6 +52,9 @@ describe('picture changes (user-asked, one request each, limited per picture by 
     const { item } = (await t.http().post('/v1/wardrobe/items').set(auth(a.token)).send({ assetId: up, categorySlug: 'tops' }).expect(201)).body;
     await jobs.tick();
     const first = (await t.db.wardrobeItem.findUniqueOrThrow({ where: { id: item.id } })).processedAssetId!;
+    // a front view made from the first picture, for the mannequin
+    const front = await t.app.get(AssetsService).storeSanitized(a.id, 'GARMENT_FRONT', await testJpeg({ r: 3, g: 77, b: 160 }), 'image/jpeg', 64, 96);
+    await t.db.wardrobeItem.update({ where: { id: item.id }, data: { frontAssetId: front.id } });
     expect((await t.http().get(`/v1/changes/item/${item.id}`).set(auth(a.token)).expect(200)).body).toEqual({ used: 0, limit: 2, remaining: 2, tip: null });
     await t.http().get(`/v1/changes/item/${item.id}`).set(auth(b.token)).expect(404);                 // owner only
     await t.http().post(`/v1/changes/item/${item.id}`).set(auth(a.token)).send({ instruction: 'ab' }).expect(400);
@@ -73,6 +77,9 @@ describe('picture changes (user-asked, one request each, limited per picture by 
     expect(now).not.toBe(first);
     expect((await t.db.asset.findUniqueOrThrow({ where: { id: first } })).status).toBe('DELETED');
     await t.http().get(`/v1/assets/${now}/content`).set(auth(a.token)).expect(200);
+    // the front view showed the old picture: gone, so the mannequin wears the changed cut-out
+    expect((await t.db.wardrobeItem.findUniqueOrThrow({ where: { id: item.id } })).frontAssetId).toBeNull();
+    expect((await t.db.asset.findUniqueOrThrow({ where: { id: front.id } })).status).toBe('DELETED');
 
     mode = 'blocked';                                                                                      // refused: not counted
     const bad = (await t.http().post(`/v1/changes/item/${item.id}`).set(auth(a.token)).send({ instruction: 'something odd' }).expect(201)).body;

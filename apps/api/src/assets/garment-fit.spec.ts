@@ -13,6 +13,10 @@ const SHAPES: Record<string, { kind: GarmentKind; d: string; fill?: string; extr
   'SCENARIO-tshirt': { kind: 'top', d: 'M150,40 L250,40 L330,60 L390,140 L350,190 L310,160 L310,460 L90,460 L90,160 L50,190 L10,140 L70,60 Z' },
   // long sleeves hanging away from the body, cuffs at y 400, a clear gap from the body below the armpit (y 150)
   'SCENARIO-longsleeve': { kind: 'top', d: 'M155,30 L245,30 L320,50 L395,390 L355,400 L312,150 L310,470 L90,470 L88,150 L45,400 L5,390 L80,50 Z' },
+  // short sleeves as above, but the body widens from the armpit (x 90..310) to the hem (x 70..330), and a dark
+  // smudge lies just under the hem's left corner: neither is a sleeve
+  'SCENARIO-flaredtee': { kind: 'top', d: 'M150,40 L250,40 L330,60 L390,140 L350,190 L310,160 L330,460 L70,460 L90,160 L50,190 L10,140 L70,60 Z',
+    extra: '<rect x="40" y="462" width="60" height="8" fill="#1F2A44"/>' },
   // waistband y 20 x 100..300, legs split at y 170, hems at y 480 (x 100..185 and 215..300)
   'SCENARIO-trousers': { kind: 'bottom', d: 'M100,20 L300,20 L300,480 L215,480 L200,170 L185,480 L100,480 Z' },
   'SCENARIO-shorts': { kind: 'bottom', d: 'M100,20 L300,20 L305,240 L215,240 L200,170 L185,240 L95,240 Z' },
@@ -52,6 +56,18 @@ describe.each([false, true])('garment measuring (transparent picture: %s)', (tra
     // length: shoulder line (about y 50) to hem (460) over the body width (221)
     near(fit.ratios.length, 410 / 221, 0.15);
     expect(fit.color).toEqual([0x1f, 0x2a, 0x44]);
+  });
+
+  it('takes neither a body widening toward the hem nor a mark under it for a sleeve', async () => {
+    const fit = analyzeGarment(await decodeForFit(await picture('SCENARIO-flaredtee', transparent)), 'top');
+    expect(fit.measured).toBe(true);
+    expect(fit.sleeves).toHaveLength(2);
+    // each sleeve ends out at its cuff (about x 30 / 370, y 165), not down at the hem
+    for (const [i, x] of [[0, 30], [1, 370]] as const) {
+      near(fit.sleeves![i].cuff[0], x, 25);
+      near(fit.sleeves![i].cuff[1], 165, 30);
+    }
+    expect(fit.ratios.sleeve).toBeLessThan(0.6);
   });
 
   it('reads long sleeves hanging away from the body', async () => {
@@ -145,6 +161,51 @@ describe('separating a piece from its background', () => {
     const fit = analyzeGarment(await decodeForFit(blank), 'top');
     expect(fit.measured).toBe(false);
     expect(fit.ratios.length).toBeGreaterThan(0);
+  });
+
+  it('drops the soft shadow a product photo casts round the piece', async () => {
+    // navy skirt (waist y 30 x 140..260, hem y 400 x 60..340) with a blurred 18% black shadow 10 px right, 12 px down
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><defs><filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter></defs>`
+      + `<rect width="${W}" height="${H}" fill="${CREAM}"/><path d="M140,30 L260,30 L340,400 L60,400 Z" fill="#000" fill-opacity="0.18" transform="translate(10,12)" filter="url(#s)"/>`
+      + `<path d="M140,30 L260,30 L340,400 L60,400 Z" fill="#1F2A44"/></svg>`;
+    const img = await decodeForFit(await sharp(Buffer.from(svg)).png().toBuffer());
+    const m = pieceMask(img);
+    expect(m[200 * img.w + 200]).toBe(1);   // inside the skirt
+    expect(m[408 * img.w + 200]).toBe(0);   // shadow under the hem
+    expect(m[300 * img.w + 326]).toBe(0);   // shadow beside the right edge (the edge is at x 318.4 there)
+    const fit = analyzeGarment(img, 'skirt');
+    near(fit.hemY, 400, 4);
+    near(fit.hem?.[1], 340, 5);
+  });
+
+  it('keeps a piece the colour of the backdrop in shadow apart by its fabric texture', async () => {
+    // trousers in a twill exactly 0.86 x the cream backdrop, stripes 0.80 x: colour alone reads them as shadow
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><defs><pattern id="t" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">`
+      + `<rect width="4" height="4" fill="#D1CDC5"/><rect width="1.6" height="4" fill="#C2BEB7"/></pattern></defs>`
+      + `<rect width="${W}" height="${H}" fill="${CREAM}"/><path d="${SHAPES['SCENARIO-trousers'].d}" fill="url(#t)"/></svg>`;
+    const img = await decodeForFit(await sharp(Buffer.from(svg)).png().toBuffer());
+    const m = pieceMask(img);
+    expect(m[300 * img.w + 140]).toBe(1);   // left leg
+    expect(m[300 * img.w + 260]).toBe(1);   // right leg
+    expect(m[60 * img.w + 200]).toBe(1);    // seat
+    expect(m[470 * img.w + 200]).toBe(0);   // between the hems
+    expect(m[250 * img.w + 40]).toBe(0);    // backdrop
+  });
+
+  it('cuts out at the picture\'s own resolution, with a soft edge and the piece\'s colour bled outward', async () => {
+    const big = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000"><rect width="800" height="1000" fill="${CREAM}"/><path d="M280,60 L520,60 L680,800 L120,800 Z" fill="#1F2A44"/></svg>`;
+    const png = await cutoutPng(await sharp(Buffer.from(big)).png().toBuffer(), 640);
+    const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([640, 800]);
+    const at = (x: number, y: number) => data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4);
+    expect(at(320, 400)[3]).toBe(255);
+    expect(at(10, 10)[3]).toBe(0);
+    let soft = 0;
+    for (let x = 0; x < info.width; x++) { const a = at(x, 400)[3]; if (a > 0 && a < 255) soft++; }
+    expect(soft).toBeGreaterThanOrEqual(2);          // both side edges are anti-aliased
+    const out = at(320, 660);                        // 20 px below the hem (y 640): transparent, but navy underneath
+    expect(out[3]).toBe(0);
+    expect(Math.abs(out[0] - 0x1f) + Math.abs(out[1] - 0x2a) + Math.abs(out[2] - 0x44)).toBeLessThan(30);
   });
 
   it('cuts the piece out onto transparency', async () => {

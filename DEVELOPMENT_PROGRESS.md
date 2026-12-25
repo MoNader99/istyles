@@ -204,7 +204,26 @@
 - API for the mannequin: `GET/PUT /v1/me/mannequin` (encrypted), `GET /v1/assets/{id}/fit?kind=` (plain image
   measuring of a closet piece), `GET /v1/assets/{id}/content?cutout=1` (piece on transparency). Migration
   `20261224204224_mannequin`.
-- Not done yet: garments on the mannequin (the viewer's `outfit` command does nothing), the mannequin inside the app
-  (WebView screen, body editor), native rebuild for `react-native-webview`, `smoke --ios` and Maestro on the redesign.
+- (Later the same day: the mannequin is in the app and wears the pieces; see the next section.)
 - Tests: mannequin 52 (bodies parse, sliders, presets, subdivision, frames, 10 bodies x 4 poses); API unit 44, e2e 62;
   API and mannequin tsc clean; mobile typecheck and lint clean.
+
+## 2026-12-25 (night): the mannequin wears the real pieces; Today full of suggestions (branch `redesign/premium-couple`)
+- Today (`apps/api/src/today/feed*.ts`, `GET /v1/today/feed`): today's look ready to wear, more looks, pieces to pair,
+  partner looks, without a tap. A saved look asks which of your photos to try it on.
+- Mannequin clothes are the pieces' own photos (`packages/mannequin/viewer/photos.ts`, reading in `src/photo-fit.ts`):
+  each photo laid over the body as a front and a back sheet, body and sleeves skinned to the bones, sleeves shortened
+  to the wrist, inner layers hidden under outer ones. Tops end at their labelled length (no label: the hip).
+  Shoes stay 3D shells textured with their photo.
+- Front views: `AssetKind.GARMENT_FRONT` + `WardrobeItem.frontAssetId` (migration `20261225040000_garment_front`).
+  The owner and a connected partner can read them; they are deleted with the piece and cleared by an AI photo change.
+  The app sends `front` (`?w=960`, WebP with alpha) and falls back to the cut-out. No automatic paid call: making
+  fronts on upload (the fork's `POST /garment/front`, ~$0.034 a piece) waits for founder approval.
+- A cut-out of a person wearing the piece, a set or trousers on braces is left off, with a note ("Left off: not
+  photographed alone"). This is told from the outline only. A model cropped at the hips is not caught: skin colour
+  could not tell faces from warm cloth fairly for every skin tone, so it is not used. Sets and headwear are never
+  worn (`src/closet.ts`).
+- Preview copy only: the 17 lab fronts and their shape labels were imported with `.local/tools/import-fronts.mjs`
+  (undo data in `.local/fronts-undo-2026-12-25.json`).
+- Tests: mannequin 110; API unit 93, e2e 69; mobile tsc and lint clean; `smoke --ios` passed (running app, 0 errors).
+

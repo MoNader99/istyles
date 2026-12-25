@@ -129,6 +129,8 @@ describe('core flows', () => {
       const got = (await t.http().get(`/v1/wardrobe/items/${item.id}`).set(auth(a.token))).body;
       expect(got.status).toBe('READY');
       expect(got.colors).toEqual(['red']);
+      // left unnamed, the piece takes the model's name for it (a name the user typed always wins, see above)
+      expect(got.name).toBe('Red top (mock)');
       expect(got.aiLabels).toMatchObject({ isMock: true, provider: 'mock' });
       expect(got.originalAssetId).not.toBe(got.processedAssetId); // original preserved
       const processed = await t.http().get(`/v1/assets/${got.processedAssetId}/content`).set(auth(a.token)).expect(200);

@@ -5,7 +5,9 @@ export interface Category { slug: string; name: string }
 export interface WardrobeItem {
   id: string; name: string; brand?: string | null; colors: string[]; pattern?: string | null; status: 'PROCESSING' | 'READY' | 'FAILED';
   originalAssetId?: string | null; processedAssetId?: string | null; category?: Category | null; isFavorite?: boolean;
-  aiLabels?: { isMock?: boolean; provider?: string; confidence?: number } | null; userCorrected: boolean; priceMinor?: number | null; currency?: string | null;
+  /** The piece on an invisible mannequin, seen from the front (transparent background): what the mannequin wears. */
+  frontAssetId?: string | null;
+  aiLabels?: { isMock?: boolean; provider?: string; confidence?: number; attributes?: { type?: string | null } | null; shape?: Record<string, unknown> | null } | null; userCorrected: boolean; priceMinor?: number | null; currency?: string | null;
 }
 export interface Outfit {
   id: string; name: string; occasion?: string | null; season?: string | null; isFavorite: boolean; items: { wardrobeItemId: string; item: Piece }[];
@@ -18,7 +20,7 @@ export interface ImportPreview {
 }
 export interface TryOnResult { id: string; assetId: string; isMock: boolean; disclaimer: string; provider: string; editOfId?: string | null; instruction?: string | null }
 export interface TryOnRequest { id: string; status: 'PENDING' | 'COMPLETED' | 'FAILED'; results: TryOnResult[] }
-export interface Piece { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null; category?: Category | null; colors?: string[]; status?: string; brand?: string | null }
+export interface Piece { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null; frontAssetId?: string | null; category?: Category | null; colors?: string[]; status?: string; brand?: string | null }
 /** One entry of the try-on history: the request, its results and the pieces that were tried on. */
 export interface TryOnEntry extends TryOnRequest { personAssetId: string; garmentItemIds: string[]; outfitId?: string | null; outfitName?: string | null; createdAt: string; archivedAt?: string | null; pieces: Piece[] }
 export interface Me {
@@ -69,3 +71,11 @@ export type CoupleMode = 'matching' | 'coordinated';
 /** A look for both: my pieces, my partner's pieces, the colours they share and why they go together. */
 export interface CoupleLook { mine: string[]; theirs: string[]; shared: string[]; reason: string; score: number }
 export interface CoupleLooks { mode: CoupleMode; looks: CoupleLook[]; missing: ('mine' | 'theirs')[] }
+
+/** Today's ready-made looks (GET /v1/today/feed): by occasion, around the newest piece, unworn pieces, matching a partner. */
+export interface FeedLook { itemIds: string[]; reason: string }
+export interface FeedPair { mine: FeedLook; theirs: FeedLook; reason: string }
+export interface FeedSection { id: 'work' | 'weekend' | 'dinner' | 'date' | 'new' | 'unworn' | 'couple' | (string & {}); title: string; looks: FeedLook[]; pairs?: FeedPair[] }
+/** A piece of a feed look as the app draws it; mine = false for the partner's closet pieces. */
+export interface FeedCard { id: string; name: string; processedAssetId: string | null; originalAssetId: string | null; category: Category | null; mine: boolean }
+export interface TodayFeed { day: number; season: string; sections: FeedSection[]; pieces: Record<string, FeedCard>; partner: { name: string | null } | null }

@@ -14,6 +14,37 @@ export function nameColor(r: number, g: number, b: number) {
   return best;
 }
 export const NEUTRALS = new Set(['black', 'white', 'grey', 'navy', 'beige', 'brown']);
+
+// Free-text colour words, in the order they are tried ("navy blue" is navy, "light blue" before blue, "khaki green" olive).
+const FAMILY: [RegExp, string][] = [
+  [/\bnavy\b/, 'navy'],
+  [/\b(?:light|pale|baby|sky|powder|ice)[ -]?blue\b/, 'light blue'],
+  [/\bdenim\b/, 'denim'],
+  [/\b(?:burgundy|wine|maroon|oxblood|bordeaux|claret|merlot)\b/, 'burgundy'],
+  [/\b(?:black|jet|onyx)\b/, 'black'],
+  [/\b(?:white|ivory|cream|ecru|off[- ]white|snow)\b/, 'white'],
+  [/\b(?:grey|gray|charcoal|graphite|slate|ash|silver|anthracite|heather)\b/, 'grey'],
+  [/\b(?:olive|khaki green|army|military)\b/, 'olive'],
+  [/\b(?:beige|tan|camel|khaki|sand|stone|taupe|nude|oat|oatmeal|biscuit|mushroom|latte)\b/, 'beige'],
+  [/\b(?:brown|chocolate|coffee|mocha|espresso|cognac|chestnut|tobacco)\b/, 'brown'],
+  [/\b(?:pink|rose|blush|fuchsia|magenta|salmon)\b/, 'pink'],
+  [/\b(?:red|scarlet|crimson|cherry|ruby)\b/, 'red'],
+  [/\b(?:orange|rust|terracotta|coral|tangerine|apricot|peach)\b/, 'orange'],
+  [/\b(?:yellow|mustard|lemon|gold|ochre)\b/, 'yellow'],
+  [/\b(?:green|sage|mint|emerald|forest|bottle|teal|lime)\b/, 'green'],
+  [/\b(?:purple|lilac|lavender|violet|plum|mauve|aubergine)\b/, 'purple'],
+  [/\b(?:blue|cobalt|royal|indigo|azure|turquoise)\b/, 'blue'],
+];
+/** The family of a free-text colour ("Dark Navy", "navy blue", "off-white", "rust" → navy, navy, white, orange), or null. */
+export function knownColorFamily(c: string): string | null {
+  const s = c.toLowerCase().trim();
+  for (const [re, f] of FAMILY) if (re.test(s)) return f;
+  return null;
+}
+/** Like knownColorFamily, but a word that names no family comes back lower-cased as it is. */
+export function colorFamily(c: string) {
+  return knownColorFamily(c) ?? c.toLowerCase().trim();
+}
 const CLASH: [string, string][] = [['red', 'pink'], ['orange', 'pink'], ['red', 'orange'], ['green', 'red'], ['purple', 'orange']];
 export function colorsHarmonize(a: string[], b: string[]) {
   for (const x of a) for (const y of b) {

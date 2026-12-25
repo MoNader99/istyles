@@ -88,6 +88,7 @@ export class WardrobeService implements OnModuleInit {
         processedAssetId: processed.id,
         status: 'READY',
         // Per-field: AI only fills what the user left empty; anything the user supplied wins.
+        ...(item.name === 'Untitled item' && analysis.name?.trim() ? { name: analysis.name.trim().slice(0, 200) } : {}),
         ...(item.colors.length ? {} : { colors: analysis.colors }),
         ...(item.pattern ? {} : { pattern: analysis.pattern }),
         ...(item.categoryId ? {} : { categoryId: (await this.db.garmentCategory.findUnique({ where: { slug: analysis.category ?? '' } }))?.id }),
@@ -135,7 +136,7 @@ export class WardrobeService implements OnModuleInit {
   async remove(userId: string, id: string) {
     const i = await this.getOwned(userId, id);
     await this.db.wardrobeItem.delete({ where: { id } });
-    for (const a of [i.originalAssetId, i.processedAssetId]) if (a) await this.assets.deleteOwned(userId, a).catch(() => undefined);
+    for (const a of [i.originalAssetId, i.processedAssetId, i.frontAssetId]) if (a) await this.assets.deleteOwned(userId, a).catch(() => undefined);
   }
 
   async setFavorite(userId: string, id: string, fav: boolean) {

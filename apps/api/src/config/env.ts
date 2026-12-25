@@ -6,6 +6,8 @@ const schema = z.object({
   HOST: z.string().default('127.0.0.1'),
   DATABASE_URL: z.string().url(),
   STORAGE_DIR: z.string().min(1),
+  /** The mannequin viewer page and its CC0 body meshes (packages/mannequin/assets), served at /mannequin/ for the app's WebView. Relative to the working directory, like STORAGE_DIR. */
+  MANNEQUIN_DIR: z.string().min(1).default('../../packages/mannequin/assets'),
   STORAGE_MASTER_KEY: z
     .string()
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes base64'),

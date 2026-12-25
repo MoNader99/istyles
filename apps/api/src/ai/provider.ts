@@ -1,5 +1,7 @@
 /** Replaceable AI provider contract. Every implementation declares whether it is mock and/or external. */
 export interface GarmentAnalysis {
+  /** a short name for the piece, as the model would title it ("Dusty pink infinity scarf") */
+  name?: string;
   category?: string;
   colors: string[];
   pattern?: string;
