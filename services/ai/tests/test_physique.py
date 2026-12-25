@@ -93,3 +93,31 @@ def test_the_try_on_of_a_fit_man_says_athletic_when_his_photo_is_not_overweight(
     t = OP.build(items, rules=modesty.Rules("boxers"), body=m, muscular=True)
     assert "fit, athletic build" in t and "sturdy" not in t
     assert "solid, sturdy" in OP.build(items, rules=modesty.Rules("boxers"), body=m)
+
+
+def test_hair_and_facial_hair_are_voted_over_the_persons_photos(monkeypatch):
+    from PIL import Image
+    # 2026-12-25: his dark night photo read "straight" hair, his three other photos "curly"; the vote keeps his own
+    from istyles_ai import gpu, physique as Ph, prompts
+    reads = iter(['{"hair": "black, short, straight", "beard": "thick, full"}',
+                  '{"hair": "dark, curly, short", "beard": "thick, stubble"}',
+                  '{"hair": "dark, curly, short", "beard": "thick, full, dark"}'])
+    monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: next(reads))
+    crops = [Image.new("RGB", (64, 64))] * 3
+    w = Ph.head_words(crops, "man")
+    assert w == {"hair": "short dark curly hair", "beard": "a thick dark beard"}
+    p = prompts.studio_model("standing", None, face_image=2, who="man", build={"over": False}, head=w)
+    assert "His own hair exactly as in his photos: short dark curly hair, not restyled" in p
+    assert "His own facial hair: a thick dark beard" in p and "His exact skin tone from image 2, never lighter" in p
+    assert "A real everyday man, not a fashion model" in p and "fashion studio model photo" not in p
+    # a woman: never facial hair words; a head covering: no hair words either
+    monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: '{"hair": "long brown wavy", "beard": "thick"}')
+    assert Ph.head_words(crops, "woman") == {"hair": "long brown wavy hair"}
+    assert Ph.head_words(crops, "woman", head_covering=True) == {}
+    p = prompts.studio_model("standing", None, head_covering=True, face_image=2, who="woman", head={"hair": "long brown wavy hair", "beard": "x"})
+    assert "own hair" not in p and "facial hair:" not in p and "Her exact skin tone" in p
+    # clean-shaven reads stay clean-shaven; offline gives nothing
+    monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: '{"hair": "short black", "beard": "none"}')
+    assert Ph.head_words(crops, "man") == {"hair": "short black hair"}
+    monkeypatch.setattr(gpu, "describe", lambda img, prompt, n=300: None)
+    assert Ph.head_words(crops, "man") == {}

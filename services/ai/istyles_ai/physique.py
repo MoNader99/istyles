@@ -82,6 +82,52 @@ def read(img) -> dict:
     return from_overweight(gpu.describe(img, OVER_PROMPT, 8))
 
 
+HEAD_PROMPT = ('Describe only this person\'s hair and facial hair. Reply with JSON only: {"hair": "hair colour, texture '
+               'and length in 3-6 words", "beard": "facial hair in 2-5 words, or none"}')
+_LENGTH = ("shaved", "buzzed", "short", "medium-length", "long")
+_COLOUR = ("black", "dark brown", "brown", "dark", "blond", "auburn", "red", "grey", "gray", "white")
+_TEXTURE = ("curly", "coily", "wavy", "straight")
+_BEARD_KIND = ("stubble", "goatee", "moustache", "mustache")
+_BEARD_SIZE = ("thick", "full", "short", "trimmed", "light")
+
+
+def head_words(crops: list, who: str, head_covering: bool = False) -> dict:
+    """Hair and facial hair in plain words, read by the local vision model from the person's face close-ups and voted
+    over their photos (one dark night photo read "straight" where his three others read "curly", 2026-12-25). The
+    studio drawing slicked his short curly hair back; the words keep the hair their own. Skin tone is not read: the
+    same model called him "fair" in two photos and "dark" in two. Facial hair only for men. {} when offline."""
+    from collections import Counter
+    from . import gpu
+    from .modesty import _json
+    reads = [d for d in (_json(gpu.describe(c, HEAD_PROMPT, 60)) for c in crops if c is not None) if isinstance(d, dict)]
+    if not reads:
+        return {}
+
+    def vote(field: str, words: tuple) -> str:
+        hits = Counter()
+        for d in reads:
+            text = str(d.get(field) or "").lower()
+            w = next((w for w in words if re.search(rf"\b{w}\b", text)), None)
+            if w:
+                hits[w] += 1
+        return hits.most_common(1)[0][0] if hits else ""
+
+    out = {}
+    if not head_covering:
+        hair = " ".join(w for w in (vote("hair", _LENGTH), vote("hair", _COLOUR), vote("hair", _TEXTURE)) if w)
+        if hair:
+            out["hair"] = hair.replace("gray", "grey") + " hair"
+    if who == "man":
+        none = sum(bool(re.search(r"\b(none|no|clean[- ]shaven)\b", str(d.get("beard") or "").lower())) for d in reads)
+        if none * 2 < len(reads):
+            kind, size, colour = vote("beard", _BEARD_KIND), vote("beard", _BEARD_SIZE), vote("beard", _COLOUR)
+            if kind and sum(bool(re.search(rf"\b{kind}\b", str(d.get("beard") or "").lower())) for d in reads) * 2 <= len(reads):
+                kind = ""          # one photo's "stubble" against two "thick" beards: a beard (most photos decide)
+            beard = " ".join(w for w in (size, colour) if w)
+            out["beard"] = (f"{colour + ' ' if colour else ''}{kind}" if kind else f"a {beard + ' ' if beard else ''}beard")
+    return out
+
+
 def muscular(b: dict, m: dict | None, who: str) -> bool:
     """A man in the BMI 27-32 band whose photo shows he is not overweight: the weight is muscle. BMI alone drew the
     founder (fit, gym-trained) with "a slightly thick waist" (2026-12-25); the overweight question is the reading

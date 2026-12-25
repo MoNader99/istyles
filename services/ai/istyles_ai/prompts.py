@@ -165,7 +165,7 @@ CAMERA = ("photographed from a distance with an 85 mm lens and the camera at wai
 
 
 def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = False, face_image: int | None = None,
-                 who: str = "", build: dict | None = None, face_count: int = 1) -> str:
+                 who: str = "", build: dict | None = None, face_count: int = 1, head: dict | None = None) -> str:
     """The standard base picture of a user: the same face and age, their true build, plain fitted basics cut for them,
     the studio stage. Every try-on starts from it, so a baggy starting photo never makes the body look larger.
     who: man | woman | boy | girl | child | "" (the profile's own choice; unknown stays neutral, never guessed).
@@ -186,6 +186,20 @@ def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = F
                  "like them, the same eyes, eyebrows, nose, lips, jawline, facial hair and skin tone, sharp and natural")
     elif face_image:
         keep += ". " + FACE_REF.format(n=face_image).replace(", at the size and angle of the head in image 1", "")
+    pos = "her" if who in ("woman", "girl") else "his" if who in ("man", "boy") else "their"
+    # 2026-12-25, the founder's mirror selfies and beach photo: the drawn face was a polished generic model with
+    # slicked hair and lighter skin. These words (with a second face close-up) took his face match over all of his
+    # photos from 0.29-0.38 to 0.45-0.47
+    if face_image:
+        keep += (". The face close-ups may come from mirror selfies: ignore the phone, the hand and the downward look; "
+                 "the whole face is uncovered and looks straight into the camera")
+    if (head or {}).get("hair") and not head_covering:
+        keep += f". {pos.capitalize()} own hair exactly as in {pos} photos: {head['hair']}, not restyled or slicked back"
+    if (head or {}).get("beard") and who == "man":
+        keep += f". {pos.capitalize()} own facial hair: {head['beard']}"
+    if face_image:
+        keep += f". {pos.capitalize()} exact skin tone from image {face_image}, never lighter"
+    keep += f". A real everyday {noun}, not a fashion model: do not beautify, slim or smooth {pos} face"
     # a heavy body: "loose clothing hangs over a body of that size" made heavy people slimmer (2026-12-24)
     shape = (body(m, loose_hint=True, who=who, muscular=physique.muscular(build or {}, m, who))
              if not physique.heavy(build or {}, m, who) or m else
@@ -197,6 +211,6 @@ def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = F
         shape += "; " + LEGS["child" if child else "adult"]
     pron = "her" if who in ("woman", "girl") else "him" if who in ("man", "boy") else "them"
     clothes = BASICS[("child" if child else who if who in ("man", "woman") else "", bool(head_covering) and who != "man")]
-    return compose(f"Image 1 shows a {noun}. Show this exact same {noun} as a clean fashion studio model photo",
+    return compose(f"Image 1 shows a {noun}. Show this exact same {noun} as a clean full-length studio photo of a real person",
                    keep + ". " + shape, f"Dress {pron} in simple fitted basics: {clothes}. Pose: {pose_words}",
                    PERSON_FRAME + ", " + CAMERA)

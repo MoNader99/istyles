@@ -262,3 +262,17 @@
 - Tests: services/ai 183 passed, 1 skipped (new: one drawing + tip; best-of-3 test pins STUDIO_DRAWS=3);
   apps/api e2e 50/50 (new: face rejection asks for a retake), unit 20/20, tsc clean.
 - The phone app (redesign worktree) still has to show `reason` and offer Retake first when `retake` is true.
+
+## 2026-12-25 (evening): studio face from all of the person's photos, and a prompt for a real person
+- Lab on the founder's gym, fitting-room and beach photos (same seed; mean face match over his 4 photos):
+  A today's prompt 0.35 / 0.38 / 0.29; B prompt words only 0.37 / 0.32 / 0.29; C words + his night photo's face as a
+  second close-up 0.45 / 0.45 / 0.47 (his real photos match each other at 0.54-0.66). C: curly hair and his fuller
+  beard instead of a slicked-back generic model; skin still drawn lighter. The founder: "acceptable so far".
+- AI: the studio prompt asks for "a real person", "not a fashion model: do not beautify", ignores a mirror selfie's
+  phone, keeps the skin tone never lighter, and names hair/facial hair voted over the person's photos by the local
+  vision model (physique.head_words; skin is not read: the 2B model called him fair twice and dark twice). Face
+  close-ups: the photo's own first, then the clearest front-on face from their other photos.
+- API: runStudio sends up to 3 of the same user's other real photos (ACTIVE, sourceAssetId null) as `others`; the
+  same external_consent flag covers them (no consent: nothing leaves the PC).
+- Tests: services/ai 184 passed, 1 skipped; apps/api e2e 51/51 (others: never a studio photo, another user's photo
+  or the photo itself; mutation-checked), unit 20/20, tsc clean.

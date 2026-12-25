@@ -338,6 +338,9 @@ def test_the_studio_face_comes_from_the_persons_best_photos_and_must_match_all_o
     monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g, **_: (g, {"natural": True}))
     used = []
     monkeypatch.setattr(person_prep, "best_faces", lambda ims, k=2: used.append([i.getpixel((0, 0))[0] for i in ims]) or ims[:k])
+    monkeypatch.setattr(person_prep, "face_reference", lambda meta, framed: Image.new("RGB", (64, 64), (10, 10, 10)))
+    heads = []
+    monkeypatch.setattr(physique, "head_words", lambda crops, who, head_covering=False: heads.append(len(crops)) or {"hair": "short dark curly hair"})
     monkeypatch.setattr(P, "detect", lambda img: {"found": False})
     shade = lambda im: im.getpixel((0, 0))[0]
     # the photo vs a candidate: his own other photo is him, the stranger is not; the drawing vs each anchor
@@ -352,9 +355,11 @@ def test_the_studio_face_comes_from_the_persons_best_photos_and_must_match_all_o
     with TestClient(app, client=("127.0.0.1", 5000)) as c:
         r = c.post("/render/poses", data={"studio": "true", "seed": "41"},
                    files=[("person", ("p.png", me)), ("others", ("o1.png", other_me)), ("others", ("o2.png", stranger))]).json()
-    assert used == [[10, 20]]                                    # the stranger's photo is never used
+    assert used == [[20]]               # image 2 is the photo's own face; image 3 the best of his others, never the stranger's
     assert r["studio"]["other_photos"] == {"sent": 2, "same_person": 1} and r["studio"]["face_refs"] == 2
     assert "Images 2 and 3 are close-ups of this same person's face" in prompts_seen[0][0] and prompts_seen[0][1] == 3
+    assert "own hair exactly as in their photos: short dark curly hair, not restyled" in prompts_seen[0][0]
+    assert "may come from mirror selfies: ignore the phone" in prompts_seen[0][0] and "not a fashion model" in prompts_seen[0][0]
     assert len(jobs[0].images) == 3
     # 0.50 on the photo itself but 0.30 on his other photo: the mean 0.40 is below the bar, so it is not used
     assert r["poses"] == [] and "mean over their photos" in r["rejected"][0]["why"]

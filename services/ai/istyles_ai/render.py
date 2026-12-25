@@ -568,8 +568,19 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
                     ok.append(im)
             return ok
         anchors = await asyncio.to_thread(verify)
-    face_refs = (await asyncio.to_thread(person_prep.best_faces, [original] + anchors, 2)) if anchors else []
-    face_refs = face_refs or ([face_ref] if face_ref is not None else [])     # no front-on face elsewhere: the photo's own
+    # the photo's own face close-up first, then the clearest front-on face from their other photos: his gym selfie
+    # with his night photo's face as image 3 matched all of his photos at 0.45 against 0.35 alone (2026-12-25)
+    own = [face_ref] if face_ref is not None else []
+    face_refs = own + ((await asyncio.to_thread(person_prep.best_faces, anchors, 2 - len(own))) if anchors else [])
+    head: dict = {}
+    if studio:
+        def read_head():
+            crops = [face_ref] + [person_prep.face_crop(a, f) for a in anchors[:2] if (f := person_prep.detect_face(a))]
+            try:
+                return physique.head_words(crops, dress.who, head_covering=dress.hijab)
+            except Exception:
+                return {}
+        head = await asyncio.to_thread(read_head)
 
     who = dress.who
     sex = who if who in ("man", "woman") else ""          # women and men get their own pose wording; children neutral
@@ -580,7 +591,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
     async def generate(pid: str, local_only: bool = False):
         words = pose.studio_words(who) if pid == "studio" else pose.pose_words(pid, sex)
         prompt = (prompts.studio_model(words, m, head_covering=dress.hijab, face_image=2 if face_refs else None,
-                                       who=who, build=build, face_count=len(face_refs)) if studio
+                                       who=who, build=build, face_count=len(face_refs), head=head) if studio
                   else pose.pose_prompt(pid, m, sex))
         t = time.time()
 
@@ -717,7 +728,8 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             "seconds": round(time.time() - t0, 1)}
     if studio:   # what the studio photo was drawn from (no measurements in it): the build read and the leg stretch
         body["studio"] = {"build": build, "who": dress.who, "legs_stretched": (meta.get("legs_fix") or {}).get("stretched", 1.0),
-                          "other_photos": {"sent": len(o_data), "same_person": len(anchors)}, "face_refs": len(face_refs)}
+                          "other_photos": {"sent": len(o_data), "same_person": len(anchors)}, "face_refs": len(face_refs),
+                          "head": head}
     if body["poses"]:
         cache.RESULTS.put(rkey, body)
     return {**body, "cached": False}
