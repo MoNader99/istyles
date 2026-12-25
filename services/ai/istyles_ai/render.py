@@ -591,8 +591,9 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             ref1 = original.resize((gw, gh), Image.LANCZOS) if studio else framed
             refs = [_jpeg(ref1, max(gw, gh), 95)] + ([_jpeg(f, 512, 95) for f in face_refs] if studio
                                                      else [_jpeg(face_ref, 512, 95)] if face_ref is not None else [])
-            # the studio photo is drawn several times (one seed gave his face 0.82, the next 0.43, 2026-12-25) and the
-            # closest face is kept: quality before speed (each drawing ~35 s on the PC)
+            # the studio photo is drawn once (~35 s on the PC): three drawings took ~2 min, too long to wait (the
+            # founder, 2026-12-25); a face that does not match asks for a better photo instead. STUDIO_DRAWS > 1 keeps
+            # the closest of several (one seed gave his face 0.82, the next 0.43)
             seeds = [seed + i for i in range(STUDIO_DRAWS)] if studio else [seed]
             job = Job(secrets.token_hex(8), "pose", prompt, refs, gw, gh, 4, seeds, timeout=240 + 60 * len(seeds))
             try:
@@ -650,7 +651,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         if studio and chk["usable"] and (not (isinstance(score, (int, float)) and score >= need) or pasted_loose):
             # every try-on starts from the studio photo: a face that only loosely matches is not good enough
             chk = {**chk, "usable": False, "why": f"face match {score} below {need} for a studio photo"
-                                                    + (" (mean over their photos)" if across else "")}
+                                                    + (" (mean over their photos)" if across else ""), "tip": FACE_TIP}
         if studio and chk["usable"] and build.get("over") is False:
             # a body drawn heavier than the photo is never the base picture (the founder drawn chunky, 2026-12-25)
             try:
@@ -670,6 +671,8 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
                 rec["face_across"] = across
         if chk.get("why"):
             rec["why"] = chk["why"]
+        if chk.get("tip"):
+            rec["tip"] = chk["tip"]
         if chk["usable"]:
             rec["image_b64"], rec["mime"] = person_prep.encode(gen, image_format)
         return rec
@@ -705,7 +708,8 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         for r in results), flush=True)
     body = {"disclaimer": "AI-generated poses of your photo. Not a fit or size preview.",
             "poses": [r for r in results if r["usable"]],
-            "rejected": [{k: r.get(k) for k in ("id", "label", "why", "check", "provider", "tried")} for r in results if not r["usable"]],
+            "rejected": [{**{k: r.get(k) for k in ("id", "label", "why", "check", "provider", "tried")},
+                          **({"tip": r["tip"]} if r.get("tip") else {})} for r in results if not r["usable"]],
             "photo_pose": {k: orig_pose.get(k) for k in ("facing", "arms")} if orig_pose.get("found") else None,
             "seconds": round(time.time() - t0, 1)}
     if studio:   # what the studio photo was drawn from (no measurements in it): the build read and the leg stretch
@@ -741,7 +745,10 @@ STUDIO_W, STUDIO_H = 1024, 1536
 # the mean face match over all of the person's photos; his real photos match each other at 0.54-0.66 (2026-12-25)
 STUDIO_MIN_ACROSS = float(os.environ.get("STUDIO_MIN_ACROSS", "0.42"))
 STUDIO_DEBUG_DIR = os.environ.get("STUDIO_DEBUG_DIR", "")                 # lab only: saves every studio drawing
-STUDIO_DRAWS = max(1, min(int(os.environ.get("STUDIO_DRAWS", "3")), 5))   # studio drawings per request; the best face is kept
+STUDIO_DRAWS = max(1, min(int(os.environ.get("STUDIO_DRAWS", "1")), 5))   # studio drawings per request; the best face is kept
+# what the user is told when the studio face does not match them: the photo is the fix, not another wait
+FACE_TIP = ("We couldn't get your face right from this photo: its features aren't clear enough. "
+            "Take a new photo facing the camera, in good light, with nothing in front of your face.")
 STUDIO_MIN_IDENTITY = float(os.environ.get("STUDIO_MIN_IDENTITY", "0.75"))   # SFace; 0.64 on a dark night photo looked like someone else (2026-12-24)
 
 EDIT_REFUSED = {

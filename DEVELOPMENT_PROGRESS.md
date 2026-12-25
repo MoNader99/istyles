@@ -252,3 +252,13 @@
   (needs the founder's OK).
 - Lab switch STUDIO_DEBUG_DIR (unset in the app) saves each studio drawing with its face score.
 - Tests: AI 174 passed, 1 skipped (heavy, opt-in).
+
+## 2026-12-25 (afternoon): the studio photo is drawn once; a face that does not match asks for a better photo
+- The founder: three drawings took ~2 min, too long. `STUDIO_DRAWS` now defaults to 1 (~35 s on the PC); the env var
+  still allows best-of-N for lab runs.
+- A studio face below the threshold is rejected with `tip` (render.FACE_TIP): the face isn't clear, take a new photo
+  facing the camera, in good light, nothing in front of the face. The API's STUDIO_MODEL result then carries
+  `retake: true` and that sentence as `reason` (other rejections: `retake: false`, the old reason).
+- Tests: services/ai 183 passed, 1 skipped (new: one drawing + tip; best-of-3 test pins STUDIO_DRAWS=3);
+  apps/api e2e 50/50 (new: face rejection asks for a retake), unit 20/20, tsc clean.
+- The phone app (redesign worktree) still has to show `reason` and offer Retake first when `retake` is true.

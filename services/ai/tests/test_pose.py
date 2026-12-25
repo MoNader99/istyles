@@ -271,10 +271,11 @@ def test_the_studio_photo_tells_the_checks_whether_a_beard_is_possible(monkeypat
 
 
 def test_the_studio_photo_is_drawn_several_times_and_the_closest_face_is_kept(monkeypatch):
-    # 2026-12-25: his gym selfie's studio photo scored 0.82 with one seed and 0.43 with the next: one drawing per
-    # request threw good faces away. Quality before speed: the PC draws three and the best usable face wins.
+    # 2026-12-25: his gym selfie's studio photo scored 0.82 with one seed and 0.43 with the next. STUDIO_DRAWS=3 draws
+    # three and the best usable face wins (the app draws one: three took ~2 min, see the test below).
     from istyles_ai import gpu, person_prep, physique, providers, render
     monkeypatch.setattr(physique, "read", lambda img: {})
+    monkeypatch.setattr(render, "STUDIO_DRAWS", 3)
     imgs = []
     for shade in (10, 20, 30):
         b = io.BytesIO(); Image.new("RGB", (64, 96), (shade, shade, shade)).save(b, "PNG"); imgs.append(b.getvalue())
@@ -371,3 +372,34 @@ def test_only_front_on_faces_are_face_references(monkeypatch):
     assert [g.size for g in got] == [(209, 209), (133, 133)]          # the 90 px face first, the turned one never
     monkeypatch.setattr(P, "_chin_reading", lambda im: (0.5, False))
     assert person_prep.best_faces([big_turned, small_front], 2) == []
+
+
+def test_the_studio_photo_is_drawn_once_and_a_face_that_does_not_match_asks_for_a_better_photo(monkeypatch):
+    # 2026-12-25, the founder: "2 mins is alot ... it should take just 1 picture and if it doesn't have a close face
+    # tell the user ... get a better photo in better lights"
+    from istyles_ai import gpu, person_prep, physique, providers, render
+    assert render.STUDIO_DRAWS == 1                                    # the default: one drawing per request
+    app_ = app
+    monkeypatch.setattr(physique, "read", lambda img: {})
+    b = io.BytesIO(); Image.new("RGB", (64, 96), (10, 10, 10)).save(b, "PNG"); out = b.getvalue()
+    monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None}))
+    monkeypatch.setattr(person_prep, "restage", lambda img: img)
+    monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g, **_: (g, {"natural": True}))
+    monkeypatch.setattr(P, "detect", lambda img: {"found": False})
+    monkeypatch.setattr(gpu, "available", lambda cap: True)
+    monkeypatch.setattr(providers, "image_task", lambda kind, prompt, imgs_, local=None, **k: (local(), {"provider": "local", "model": "flux"}))
+    jobs = []
+    monkeypatch.setattr(render.BROKER, "run_sync", lambda job, timeout=None: jobs.append(job) or
+                        {"images": [{"png_b64": base64.b64encode(out).decode()} for _ in job.seeds]})
+    score = {"v": 0.30}
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **_: {"usable": True, "identity": {"same": True, "score": score["v"]}})
+    with TestClient(app_, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"studio": "true", "seed": "22"}, files={"person": ("p.png", out)}).json()
+    assert [j.seeds for j in jobs] == [[22]]                           # one drawing, no second try
+    assert r["poses"] == [] and "face match" in r["rejected"][0]["why"]
+    assert r["rejected"][0]["tip"] == render.FACE_TIP and "good light" in r["rejected"][0]["tip"]
+    score["v"] = 0.60                                                  # a close face: kept, from the one drawing
+    with TestClient(app_, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"studio": "true", "seed": "29"}, files={"person": ("p.png", out)}).json()
+    assert [j.seeds for j in jobs][1:] == [[29]] and len(r["poses"]) == 1 and "draws" not in r["poses"][0]
+    assert r["rejected"] == []
