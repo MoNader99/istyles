@@ -237,10 +237,17 @@ def same_person(a: Image.Image, b: Image.Image) -> dict:
 # the mouth, relative to the cheeks, is darker with facial hair: measured 0.88 clean-shaven -> 0.55-0.60 with an added
 # beard; a bearded photo 0.33 -> 0.41-0.55 when regenerated; correct results moved by at most 0.02 (clean) / 0.22 (beard).
 HAIR_ADDED, HAIR_REMOVED = -0.20, 0.30   # cropping alone moved the ratio by up to 0.08
+# The cheeks are the reference, so the comparison needs both of them in view. A turned face or a phone held up in a
+# mirror selfie puts one cheek box on the bearded jaw or the phone: the founder's bearded gym selfie read 0.82
+# ("clean-shaven") and his real beard in every studio photo was rejected as "added" (2026-12-25). Both cheek boxes are
+# 0.18-0.34 of the face width on front-on faces (37 measured), 0.02-0.10 on those selfies.
+CHEEK_MIN = 0.12
+# A face that must not have a beard (women, children): measured 0.78-1.01 clean, 0.50-0.58 with an added beard.
+NO_BEARD_MIN = 0.68
 
 
-def chin_darkness(im: Image.Image) -> float | None:
-    """Mean lightness below the mouth (chin) divided by that of the cheeks; None without a face."""
+def _chin_reading(im: Image.Image) -> tuple[float, bool] | None:
+    """(chin / cheek lightness, both cheeks in view) for the largest face; None without a face."""
     import cv2
     from . import person_prep
     a = np.asarray(im.convert("RGB"))
@@ -262,15 +269,33 @@ def chin_darkness(im: Image.Image) -> float | None:
                              region(nose_x + 0.12 * w, eye_y + 0.18 * h, x + 0.88 * w, mouth_y - 0.05 * h)])
     if chin.size < 20 or cheeks.size < 20:
         return None
-    return float(chin.mean() / max(1.0, cheeks.mean()))
+    return float(chin.mean() / max(1.0, cheeks.mean())), both_cheeks(float(x), float(w), float(nose_x))
 
 
-def facial_hair_kept(original: Image.Image, generated: Image.Image) -> dict:
-    """{"ok": bool | None, "change": ..., "why": ...}: did the generated face gain or lose facial hair?"""
+def both_cheeks(x: float, w: float, nose_x: float) -> bool:
+    """Are both cheek boxes (face box x..x+w, split at the nose) at least CHEEK_MIN of the face width?"""
+    return min(nose_x - 0.12 * w - (x + 0.12 * w), x + 0.88 * w - (nose_x + 0.12 * w)) >= CHEEK_MIN * w
+
+
+def chin_darkness(im: Image.Image) -> float | None:
+    """Mean lightness below the mouth (chin) divided by that of the cheeks; None without a face."""
+    r = _chin_reading(im)
+    return None if r is None else r[0]
+
+
+def facial_hair_kept(original: Image.Image, generated: Image.Image, beard_possible: bool = False) -> dict:
+    """{"ok": bool | None, "change": ..., "why": ...}: did the generated face gain or lose facial hair?
+    beard_possible: a man's profile. When the photo's face is turned or covered (no fair comparison), a face that may
+    have a beard passes (the identity check still decides) and any other face must not look bearded."""
     with _LOCK:
-        a, b = chin_darkness(original), chin_darkness(generated)
-    if a is None or b is None:
+        ra, rb = _chin_reading(original), _chin_reading(generated)
+    if ra is None or rb is None:
         return {"ok": None, "why": "no face found"}
+    (a, frontal), b = ra, rb[0]
+    if not frontal:
+        if not beard_possible and b < NO_BEARD_MIN:
+            return {"ok": False, "chin": round(b, 3), "why": "facial hair added"}
+        return {"ok": True, "chin": round(b, 3), "why": "photo's face turned or covered: not compared"}
     change = round(b - a, 3)
     if change < HAIR_ADDED:
         return {"ok": False, "change": change, "why": "facial hair added"}
@@ -394,12 +419,12 @@ def legs_seen(img: Image.Image, mask: np.ndarray | None = None) -> int | None:
     return counts[len(counts) // 2]          # the median row: one odd row (a shoelace, a shadow) does not decide
 
 
-def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str) -> dict:
+def check_suggestion(original: Image.Image, generated: Image.Image, pose_id: str, beard_possible: bool = False) -> dict:
     """Is the generated photo usable: a full body in the asked pose, the same person (SFace) and the same facial hair,
     or lack of it (SFace alone passed beards put on women)?"""
     d = detect(generated)
     ident = same_person(original, generated)
-    hair = facial_hair_kept(original, generated)
+    hair = facial_hair_kept(original, generated, beard_possible)
     pose_ok = bool(d.get("found")) and d.get("full_body", False) and (STUDIO if pose_id == "studio" else POSES[pose_id])["check"](d)
     legs = legs_seen(generated) if pose_ok else None
     out = {"pose_ok": pose_ok, "pose": {k: d.get(k) for k in ("facing", "turned", "arms", "full_body", "stepping")},

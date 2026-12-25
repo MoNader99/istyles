@@ -77,16 +77,18 @@ POSE = ("Pose: standing upright facing the camera in a natural fashion pose that
 
 
 def build(items: list[Item], framing: str = "studio", feet_visible: bool = True, rules=None,
-          cover: dict | None = None, face_image: int | None = None, body: dict | None = None) -> str:
+          cover: dict | None = None, face_image: int | None = None, body: dict | None = None,
+          muscular: bool = False) -> str:
     """rules: modesty.Rules (dress rules); cover: {"top": colour, "legs": colour} modest layering pieces (hijab);
-    body: the user's saved measurements (prompts.body), so the outfit is drawn on their real build."""
+    body: the user's saved measurements (prompts.body), so the outfit is drawn on their real build;
+    muscular: physique.muscular for this photo (a fit man's BMI read as "solid, sturdy" drew him chunky)."""
     from . import prompts
     from . import modesty
     rules = rules or modesty.Rules()
     cover = cover or {}
     idx = {id(it): k + 2 for k, it in enumerate(items)}
     if all(it.slot in ("accessory", "shoes") for it in items):
-        return _add_only(items, idx, feet_visible, rules, face_image, prompts.body(body, who=rules.who))
+        return _add_only(items, idx, feet_visible, rules, face_image, prompts.body(body, who=rules.who, muscular=muscular))
     tops = sorted([it for it in items if it.slot in LAYER_ORDER], key=lambda it: LAYER_ORDER[it.slot])
     lines, layers = [], []
     if cover.get("top"):
@@ -172,7 +174,7 @@ def build(items: list[Item], framing: str = "studio", feet_visible: bool = True,
         f"the same person with the identical face, eyes, nose, mouth, {head}, skin tone and expression, the same "
         "body shape, build, height and proportions, the same head position and framing, the same background "
         "and lighting.\n"
-        + prompts.body(body, who=rules.who) + ".\n"
+        + prompts.body(body, who=rules.who, muscular=muscular) + ".\n"
         + (f"Image {face_image} is a close-up of this person's face: draw the face exactly like it, the same eyes, "
            "eyebrows, nose, lips, jawline and skin, at the size and angle of the head in image 1.\n" if face_image else "")
         + "Remove " + (f"the clothes the person wears in image 1 except their {' and '.join(keep)}" if keep

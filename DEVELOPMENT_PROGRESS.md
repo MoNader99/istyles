@@ -225,3 +225,30 @@
   The old photo e592c5e9, its studio photo 2875c97e and 3 pose suggestions were deleted with the app's delete
   (crypto-shred) after the other sessions confirmed none used them.
 - Tests: AI 175 passed, 1 skipped (heavy, opt-in). Spend file $6.59 of $18 (includes other sessions' calls).
+
+## 2026-12-25 (night): studio and try-on quality before speed; why the founder's studio photo looked chunky
+- Beard check (pose.facial_hair_kept): the chin/cheek ratio is compared only when both cheeks are in view (CHEEK_MIN
+  0.12 of the face width; 0.18-0.34 on front-on faces, 0.02-0.10 on mirror selfies). A turned or covered face is not
+  compared: a man's profile (boxers, not a child) passes, any other face must not read bearded (NO_BEARD_MIN 0.68).
+  His bearded gym selfie had read clean-shaven (0.82), so his real beard was rejected as "added" in every studio photo.
+- Build: his height and weight are in the BMI 27-32 band, so the studio and try-on prompts said "solid, sturdy ...
+  a slightly thick waist" and drew him chunky (studio 875142a7, retired). A man in that band whose photo clearly
+  reads not overweight (the one reliable reading) is now "fit, athletic" (physique.muscular). "Muscular arms" drew a
+  bodybuilder, so it's now "toned". A studio drawing that reads overweight when the photo did not is rejected.
+- Studio: 3 drawings per request on the PC (STUDIO_DRAWS), the usable one with the closest face kept. One seed gave
+  0.82 and the next 0.43 on the same photo. ~95-140 s per request, within the API's 540 s.
+- Studio, optional `others` (up to 4 of the same account's photos, confirmed the same person by SFace): front-on faces
+  among them become the face close-ups, and the face must match the person across all photos (mean >= 0.42,
+  STUDIO_MIN_ACROSS). The API does not send `others` yet.
+- Try-on: visible accessories are now checked too (bags, hats, caps, beanies, scarves, belts, glasses, gloves, ties).
+  Jewellery, watches and perfume are not. Versions are drawn until one passes every check, up to TRYON_MAX_TRIES (4);
+  only passing versions are returned, else the single best.
+- Measured on his 4 real phone photos (local only, nothing saved to any DB), 12 studio requests x 3 drawings: the
+  body now matches him, but FLUX.2 klein 4B draws a generic bearded man. Its faces match him 0.24-0.38 across his
+  photos; his real photos match each other 0.54-0.66. 1 of 4 passes the single-photo check (night street, 0.54 on
+  that photo, 0.35 mean over all four); 0 of 4 pass the check across all photos. Tried and dropped: a 768 px face
+  redraw pass (no change: 0.404 -> 0.404, 0.584 -> 0.585). A "make him the same person" prompt copied the reference
+  selfie, phone and all. Next levers: one clear front-on daylight photo, or a paid model for the studio step only
+  (needs the founder's OK).
+- Lab switch STUDIO_DEBUG_DIR (unset in the app) saves each studio drawing with its face score.
+- Tests: AI 174 passed, 1 skipped (heavy, opt-in).

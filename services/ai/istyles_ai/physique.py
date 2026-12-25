@@ -38,7 +38,8 @@ FIGURE = {
     "man": {
         "slim": "his own slim masculine build: a lean chest, slim arms and legs and a flat stomach",
         "average": "his own average masculine build: a natural chest, average arms and legs",
-        "athletic": "his own athletic muscular build: broad shoulders, a defined chest and muscular arms",
+        # "muscular arms" drew a bodybuilder on a fit man (2026-12-25)
+        "athletic": "his own fit, athletic build: a firm chest, toned arms and legs and a flat stomach",
         "curvy": "his own solid, sturdy masculine build: a broad solid chest, strong arms and legs and a slightly "
                  "thick waist",
         "plus-size": "his own heavy plus-size build, exactly as heavy as in image 1: a big round belly, a broad heavy "
@@ -81,19 +82,34 @@ def read(img) -> dict:
     return from_overweight(gpu.describe(img, OVER_PROMPT, 8))
 
 
-def from_measurements(m: dict | None, who: str) -> str | None:
+def muscular(b: dict, m: dict | None, who: str) -> bool:
+    """A man in the BMI 27-32 band whose photo shows he is not overweight: the weight is muscle. BMI alone drew the
+    founder (fit, gym-trained) with "a slightly thick waist" (2026-12-25); the overweight question is the reading
+    that proved reliable (no false alarm in the 2026-12-24 lab), so only its clear "no" changes the word."""
+    from .prompts import build_word
+    return who == "man" and b.get("over") is False and build_word(m or {}) == "full-figured"
+
+
+def from_measurements(m: dict | None, who: str, b: dict | None = None) -> str | None:
     """The build class from height and weight, on the same BMI bands as prompts.build_word (one scale: two
     different words in one prompt, "slim" and "average", disagreed, 2026-12-24); children are left to the photo."""
     from .prompts import build_word
     if who in ("boy", "girl", "child"):
         return None
+    if muscular(b or {}, m, who):
+        return "athletic"
     return {"slender": "slim", "slim": "slim", "average": "average", "full-figured": "curvy",
             "plus-size": "plus-size"}.get(build_word(m or {}))
 
 
+def heavier(photo: dict, drawn: dict) -> bool:
+    """The drawn body reads overweight while the photo clearly did not: the picture made the person heavier."""
+    return photo.get("over") is False and drawn.get("build") == "plus-size"
+
+
 def heavy(b: dict, m: dict | None = None, who: str = "") -> bool:
     """A heavy body: never slimmed (no leg stretch, no "loose clothes hide a smaller body" hint)."""
-    return (from_measurements(m, who) or b.get("build")) == "plus-size"
+    return (from_measurements(m, who, b) or b.get("build")) == "plus-size"
 
 
 def words(who: str, b: dict, m: dict | None = None) -> str:
@@ -101,7 +117,7 @@ def words(who: str, b: dict, m: dict | None = None) -> str:
     kind = "child" if who in ("boy", "girl", "child") else who if who in ("man", "woman") else ""
     if not kind:
         return ""
-    build = from_measurements(m, who) or b.get("build")
+    build = from_measurements(m, who, b) or b.get("build")
     if build is None:
         return NEUTRAL[kind]
     if kind == "woman" and build == "athletic" and b.get("hips") == "wide":

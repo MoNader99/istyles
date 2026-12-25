@@ -89,7 +89,7 @@ def person(monkeypatch):
     monkeypatch.setattr(providers, "image_task", lambda task, prompt, imgs, **k: (seen.append((task, prompt, k)), (png(), {"provider": "local", "model": "local"}))[1])
     state = {"same": True, "hair": True, "dress": {"ok": True}}
     monkeypatch.setattr(pose, "same_person", lambda a, b: {"same": state["same"], "score": 0.8})
-    monkeypatch.setattr(pose, "facial_hair_kept", lambda a, b: {"ok": state["hair"]})
+    monkeypatch.setattr(pose, "facial_hair_kept", lambda a, b, *_: {"ok": state["hair"]})
     monkeypatch.setattr(modesty, "check_result", lambda img, rules, covered=False: state["dress"])
     return seen, state
 

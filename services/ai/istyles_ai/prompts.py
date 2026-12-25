@@ -103,9 +103,10 @@ BODY_FIELDS = {"heightCm": ("tall", "cm"), "weightKg": ("weight", "kg"), "chestC
                "waistCm": ("waist", "cm"), "hipsCm": ("hips", "cm"), "shoulderCm": ("shoulders", "cm")}
 
 
-def build_word(m: dict, who: str = "") -> str:
+def build_word(m: dict, who: str = "", muscular: bool = False) -> str:
     """A build word from height and weight (BMI bands), in a man's words for a man ("full-figured" on a man drew a
-    belly he does not have, 2026-12-24). Empty without both."""
+    belly he does not have, 2026-12-24). Empty without both. muscular: a man whose photo shows he is not overweight
+    (physique.muscular): his BMI 27-32 is muscle, and "solid, sturdy" drew the founder chunky (2026-12-25)."""
     try:
         h, w = float(m["heightCm"]) / 100, float(m["weightKg"])
     except (KeyError, TypeError, ValueError):
@@ -116,11 +117,13 @@ def build_word(m: dict, who: str = "") -> str:
     band = ("slender" if bmi < 18.5 else "slim" if bmi < 23 else "average" if bmi < 27
             else "full-figured" if bmi < 32 else "plus-size")
     if who == "man":
+        if muscular and band == "full-figured":
+            return "fit, athletic"
         return {"full-figured": "solid, sturdy", "plus-size": "heavy-set"}.get(band, band)
     return band
 
 
-def body(m: dict | None, loose_hint: bool = False, who: str = "") -> str:
+def body(m: dict | None, loose_hint: bool = False, who: str = "", muscular: bool = False) -> str:
     """One sentence on the body to draw. With measurements: the build and the numbers. Without: the body as in image 1;
     loose_hint (the studio photo, where the clothes are replaced): read it from the face, neck, wrists and ankles rather
     than from loose fabric. Elsewhere the hint is left out: naming clothing made the model keep a garment (2026-12-24)."""
@@ -130,7 +133,7 @@ def body(m: dict | None, loose_hint: bool = False, who: str = "") -> str:
             return ("Body: the person's real body size and shape as shown by their face, neck, wrists and ankles in image 1; "
                     "loose clothing in image 1 hangs loosely over a body of that size")
         return "Body: exactly the same body size, shape and proportions as in image 1"
-    word = build_word(m, who)
+    word = build_word(m, who, muscular)
     nums = ", ".join(f"{round(m[k])} {BODY_FIELDS[k][1]} {BODY_FIELDS[k][0]}" if k == "heightCm"
                      else f"{BODY_FIELDS[k][0]} {round(m[k])} {BODY_FIELDS[k][1]}" for k in BODY_FIELDS if k in m)
     return (f"Body: a {word + ' build, ' if word else ''}{nums}; draw exactly this body size and these proportions, "
@@ -162,7 +165,7 @@ CAMERA = ("photographed from a distance with an 85 mm lens and the camera at wai
 
 
 def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = False, face_image: int | None = None,
-                 who: str = "", build: dict | None = None) -> str:
+                 who: str = "", build: dict | None = None, face_count: int = 1) -> str:
     """The standard base picture of a user: the same face and age, their true build, plain fitted basics cut for them,
     the studio stage. Every try-on starts from it, so a baggy starting photo never makes the body look larger.
     who: man | woman | boy | girl | child | "" (the profile's own choice; unknown stays neutral, never guessed).
@@ -177,10 +180,15 @@ def studio_model(pose_words: str, m: dict | None = None, head_covering: bool = F
     else:
         keep = (f"Identical face, hairstyle, skin tone and height, {age}, with both eyes clearly visible and looking into "
                 "the camera and any glasses or sunglasses taken off")
-    if face_image:
+    if face_image and face_count > 1:   # close-ups from several of the person's photos (person_prep.best_faces)
+        nums = ", ".join(str(face_image + i) for i in range(face_count - 1)) + f" and {face_image + face_count - 1}"
+        keep += (f". Images {nums} are close-ups of this same person's face from other photos: draw the face exactly "
+                 "like them, the same eyes, eyebrows, nose, lips, jawline, facial hair and skin tone, sharp and natural")
+    elif face_image:
         keep += ". " + FACE_REF.format(n=face_image).replace(", at the size and angle of the head in image 1", "")
     # a heavy body: "loose clothing hangs over a body of that size" made heavy people slimmer (2026-12-24)
-    shape = (body(m, loose_hint=True, who=who) if not physique.heavy(build or {}, m, who) or m else
+    shape = (body(m, loose_hint=True, who=who, muscular=physique.muscular(build or {}, m, who))
+             if not physique.heavy(build or {}, m, who) or m else
              "Body: exactly the same heavy body size, weight and shape as in image 1, under the loose clothes")
     figure = physique.words(who, build or {}, m)
     if figure:

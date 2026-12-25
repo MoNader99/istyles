@@ -101,3 +101,25 @@ def test_a_child_wears_a_tshirt_under_an_overall_dress():
                                            rules=modesty.Rules("", False, True))
     assert "cotton t-shirt" not in O.build(_items({"name": "denim overall dress", "slot": "full"}), rules=modesty.Rules("bra_briefs"))
     assert "cotton t-shirt" not in O.build(_items({"name": "lilac sundress", "slot": "full"}), rules=modesty.Rules("", False, True))
+
+
+def test_accessories_you_can_see_are_checked_and_jewellery_is_not():
+    # 2026-12-25: a try-on without the beanie or the crossbody bag he picked counted as complete
+    from istyles_ai import outfit_check
+    from istyles_ai.outfit_prompt import Item
+    for name in ("Ribbed beanie", "Leather crossbody bag", "Wool scarf", "Leather belt", "Aviator sunglasses",
+                 "Canvas tote", "Baseball cap", "Watch cap", "Chain shoulder bag", "Silk tie"):
+        assert outfit_check.checked(Item(name, "accessory")), name
+    for name in ("Gold ring", "Pearl earrings", "Silver necklace", "Steel watch", "Perfume", "Cufflinks", "Brooch"):
+        assert not outfit_check.checked(Item(name, "accessory")), name
+    assert outfit_check.checked(Item("Denim jacket", "outer")) and outfit_check.checked(Item("Sneakers", "shoes"))
+    seen = []
+    import istyles_ai.gpu as gpu
+    orig = gpu.describe
+    gpu.describe = lambda img, prompt, n: seen.append(prompt) or '{"items": [true, false], "chest_uncovered": false}'
+    try:
+        r = outfit_check.check(Image.new("RGB", (8, 8)), [Item("Tee", "base"), Item("Beanie", "accessory"), Item("Gold ring", "accessory")])
+    finally:
+        gpu.describe = orig
+    assert r == {"present": 1, "of": 2, "missing": ["Beanie"], "chest_uncovered": False}
+    assert seen[0].endswith("1. Tee\n2. Beanie")

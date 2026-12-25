@@ -57,7 +57,7 @@ def test_detect_advice(monkeypatch):
 def test_suggestion_needs_pose_and_same_person(monkeypatch):
     monkeypatch.setattr(P, "detect", lambda img: {"found": True, **P.describe(body(), W, H)})
     monkeypatch.setattr(P, "same_person", lambda a, b: {"score": 0.8, "same": True})
-    monkeypatch.setattr(P, "facial_hair_kept", lambda a, b: {"ok": True, "change": 0.0})
+    monkeypatch.setattr(P, "facial_hair_kept", lambda a, b, *_: {"ok": True, "change": 0.0})
     monkeypatch.setattr(P, "legs_seen", lambda img, mask=None: 2)
     img = Image.new("RGB", (W, H))
     assert P.check_suggestion(img, img, "front_relaxed")["usable"] is True
@@ -69,9 +69,9 @@ def test_suggestion_needs_pose_and_same_person(monkeypatch):
     monkeypatch.setattr(P, "same_person", lambda a, b: {"score": 0.1, "same": False})
     assert P.check_suggestion(img, img, "front_relaxed")["usable"] is False          # someone else's face
     monkeypatch.setattr(P, "same_person", lambda a, b: {"score": 0.9, "same": True})
-    monkeypatch.setattr(P, "facial_hair_kept", lambda a, b: {"ok": False, "why": "facial hair added"})
+    monkeypatch.setattr(P, "facial_hair_kept", lambda a, b, *_: {"ok": False, "why": "facial hair added"})
     assert P.check_suggestion(img, img, "front_relaxed")["usable"] is False          # same face, but a beard added
-    monkeypatch.setattr(P, "facial_hair_kept", lambda a, b: {"ok": None, "why": "no face found"})
+    monkeypatch.setattr(P, "facial_hair_kept", lambda a, b, *_: {"ok": None, "why": "no face found"})
     assert P.check_suggestion(img, img, "front_relaxed")["usable"] is False          # unknown is not a pass
 
 
@@ -144,7 +144,7 @@ def test_studio_photo_needs_a_close_face_match(monkeypatch):
     monkeypatch.setattr(P, "detect", lambda img: {"found": False})
     prompts_seen = []
     monkeypatch.setattr(providers, "image_task", lambda kind, prompt, *a, **k: (prompts_seen.append(prompt) or out, {"provider": "external"}))
-    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid: {"usable": True, "identity": {"same": True, "score": 0.64}})
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **_: {"usable": True, "identity": {"same": True, "score": 0.64}})
     def ask(studio, seed):
         with TestClient(app, client=("127.0.0.1", 5000)) as c:
             return c.post("/render/poses", data={"poses": "hands_in_pockets", "studio": str(studio).lower(), "seed": str(seed),
@@ -165,7 +165,7 @@ def test_the_paid_studio_photo_gets_the_face_close_up_its_prompt_names(monkeypat
     monkeypatch.setattr(P, "detect", lambda img: {"found": False})
     seen = []
     monkeypatch.setattr(providers, "image_task", lambda kind, prompt, imgs, **k: (seen.append((prompt, len(imgs))) or out, {"provider": "external"}))
-    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid: {"usable": True, "identity": {"same": True, "score": 0.7}})
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **_: {"usable": True, "identity": {"same": True, "score": 0.7}})
     with TestClient(app, client=("127.0.0.1", 5000)) as c:
         c.post("/render/poses", data={"studio": "true", "seed": "777", "external_consent": "true"}, files={"person": ("p.png", out)})
     assert seen and "Image 2 is a close-up" in seen[0][0] and seen[0][1] == 2
@@ -176,13 +176,13 @@ def test_a_rejected_paid_studio_photo_is_drawn_again_on_the_pc(monkeypatch):
     buf = io.BytesIO(); Image.new("RGB", (256, 384), (200, 200, 200)).save(buf, "PNG"); out = buf.getvalue()
     monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None, "face": (100, 40, 60, 60)}))
     monkeypatch.setattr(person_prep, "restage", lambda img: img)
-    monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g: (g, {"natural": True}))
+    monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g, **_: (g, {"natural": True}))
     monkeypatch.setattr(P, "detect", lambda img: {"found": False})
     monkeypatch.setattr(providers, "image_task", lambda kind, prompt, imgs, **k: (out, {"provider": "nanobanana", "model": "nb"}))
     monkeypatch.setattr(gpu, "available", lambda cap: True)
     monkeypatch.setattr(render.BROKER, "run_sync", lambda job, timeout=None: {"images": [{"png_b64": base64.b64encode(out).decode()}]})
     scores = [0.54, 0.7]        # the paid face drifted; the PC's is a close match
-    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid: {"usable": True, "identity": {"same": True, "score": scores.pop(0)}})
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **_: {"usable": True, "identity": {"same": True, "score": scores.pop(0)}})
     with TestClient(app, client=("127.0.0.1", 5000)) as c:
         r = c.post("/render/poses", data={"studio": "true", "seed": "778", "external_consent": "true"}, files={"person": ("p.png", out)}).json()
     assert len(r["poses"]) == 1 and r["poses"][0]["provider"] == "local" and "face match 0.54" in r["poses"][0]["paid_rejected"]
@@ -220,3 +220,154 @@ def test_legs_seen_counts_the_legs_of_the_silhouette():
     assert P.legs_seen(img, _figure(3)) == 3                   # the extra leg of 2026-12-24
     assert P.legs_seen(img, _figure(1)) == 1                   # feet together or a long dress: not an error
     assert P.legs_seen(img, np.zeros((1000, 400), np.uint8)) is None
+
+
+def test_a_turned_or_covered_face_is_not_compared_for_facial_hair(monkeypatch):
+    # The founder's bearded mirror selfie (face turned, phone over one cheek) read as clean-shaven (0.82): his real beard
+    # in every studio photo was rejected as "added" (2026-12-25). Without both cheeks in view there is no fair
+    # comparison: a man's profile passes (the identity check still decides); any other face must not look bearded.
+    readings = {"photo": (0.82, False), "bearded": (0.41, True), "clean": (0.86, True)}
+    monkeypatch.setattr(P, "_chin_reading", lambda im: readings[im.info["k"]])
+
+    def img(k):
+        im = Image.new("RGB", (8, 8)); im.info["k"] = k; return im
+    assert P.facial_hair_kept(img("photo"), img("bearded"), beard_possible=True)["ok"] is True
+    r = P.facial_hair_kept(img("photo"), img("bearded"))                  # a woman's, a child's or an unknown profile
+    assert r["ok"] is False and r["why"] == "facial hair added"
+    assert P.facial_hair_kept(img("photo"), img("clean"))["ok"] is True
+    readings["photo"] = (0.86, True)                                      # front-on photo: compared as before
+    r = P.facial_hair_kept(img("photo"), img("bearded"), beard_possible=True)
+    assert r["ok"] is False and r["why"] == "facial hair added" and r["change"] == -0.45
+
+
+@pytest.mark.skipif(not __import__("os").path.exists(__import__("istyles_ai.person_prep", fromlist=["YUNET"]).YUNET),
+                    reason="face detector not downloaded")
+def test_front_on_faces_have_both_cheeks_in_view():
+    for f in sorted(FIX.glob("SCENARIO-*.jpg")):
+        assert P._chin_reading(Image.open(f).convert("RGB"))[1] is True, f.name
+    # face boxes measured on real photos (not kept): the cheek boxes as a share of the face width were 0.50/0.02 on a
+    # mirror selfie with the head turned, 0.56/-0.04 with a phone over the mouth, 0.10/0.42 for a tiny far-away face,
+    # 0.25/0.27 on a front-on night photo
+    assert P.both_cheeks(0, 100, 74) is False and P.both_cheeks(0, 100, 80) is False
+    assert P.both_cheeks(0, 100, 49) is True and P.both_cheeks(0, 100, 34) is False
+
+
+def test_the_studio_photo_tells_the_checks_whether_a_beard_is_possible(monkeypatch):
+    from istyles_ai import person_prep, providers
+    buf = io.BytesIO(); Image.new("RGB", (64, 96), (200, 200, 200)).save(buf, "PNG"); out = buf.getvalue()
+    monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None}))
+    monkeypatch.setattr(person_prep, "restage", lambda img: img)
+    monkeypatch.setattr(providers, "image_task", lambda *a, **k: (out, {"provider": "local", "model": "local"}))
+    seen = []
+    monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g, **k: (seen.append(("natural", k)) or g, {"natural": True}))
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **k: seen.append(("check", k)) or {"usable": False, "identity": {}})
+    for rules, want in (({"base_layer": "boxers"}, True), ({"base_layer": "bra_briefs"}, False), ({"base_layer": ""}, False),
+                        ({"base_layer": "boxers", "child": True}, False)):
+        seen.clear()
+        with TestClient(app, client=("127.0.0.1", 5000)) as c:
+            c.post("/render/poses", data={"poses": "studio", "studio": "true", "seed": str(600 + len(rules)), "rules": __import__("json").dumps(rules)},
+                   files={"person": ("p.png", out)})
+        assert seen and all(k == {"beard_possible": want} for _, k in seen), (rules, seen)
+
+
+def test_the_studio_photo_is_drawn_several_times_and_the_closest_face_is_kept(monkeypatch):
+    # 2026-12-25: his gym selfie's studio photo scored 0.82 with one seed and 0.43 with the next: one drawing per
+    # request threw good faces away. Quality before speed: the PC draws three and the best usable face wins.
+    from istyles_ai import gpu, person_prep, physique, providers, render
+    monkeypatch.setattr(physique, "read", lambda img: {})
+    imgs = []
+    for shade in (10, 20, 30):
+        b = io.BytesIO(); Image.new("RGB", (64, 96), (shade, shade, shade)).save(b, "PNG"); imgs.append(b.getvalue())
+    out = imgs[0]
+    monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None}))
+    monkeypatch.setattr(person_prep, "restage", lambda img: img)
+    monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g, **_: (g, {"natural": True}))
+    monkeypatch.setattr(P, "detect", lambda img: {"found": False})
+    monkeypatch.setattr(gpu, "available", lambda cap: True)
+    monkeypatch.setattr(providers, "image_task", lambda kind, prompt, imgs_, local=None, **k: (local(), {"provider": "local", "model": "flux"}))
+    jobs = []
+    monkeypatch.setattr(render.BROKER, "run_sync", lambda job, timeout=None: jobs.append(job) or
+                        {"images": [{"png_b64": base64.b64encode(i).decode()} for i in imgs[:len(job.seeds)]]})
+    face = {10: 0.40, 20: 0.52, 30: 0.49}          # by the drawing's shade: the second is the closest match
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **_: {"usable": True, "identity": {"same": True, "score": face[g.getpixel((0, 0))[0]]}})
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"studio": "true", "seed": "8"}, files={"person": ("p.png", out)}).json()
+    assert jobs and jobs[0].seeds == [8, 9, 10] and jobs[0].timeout >= 400
+    assert len(r["poses"]) == 1 and r["poses"][0]["draws"] == 3 and r["poses"][0]["face_margin"] == 0.07
+    assert Image.open(io.BytesIO(base64.b64decode(r["poses"][0]["image_b64"]))).convert("RGB").getpixel((0, 0))[0] == 20
+    assert r["rejected"] == []
+    face.update({20: 0.30, 30: 0.31})               # none close enough: rejected, never a loose match
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"studio": "true", "seed": "15"}, files={"person": ("p.png", out)}).json()
+    assert r["poses"] == [] and "face match" in r["rejected"][0]["why"]
+
+
+def test_a_studio_photo_that_draws_the_body_heavier_than_the_photo_is_rejected(monkeypatch):
+    from istyles_ai import gpu, person_prep, physique, providers, render
+    b = io.BytesIO(); Image.new("RGB", (64, 96), (10, 10, 10)).save(b, "PNG"); out = b.getvalue()
+    reads = [{"over": False}, {"build": "plus-size"}, {"over": False}]      # the photo, then the two drawings
+    monkeypatch.setattr(physique, "read", lambda img: reads.pop(0))
+    monkeypatch.setattr(render, "STUDIO_DRAWS", 2)
+    monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None}))
+    monkeypatch.setattr(person_prep, "restage", lambda img: img)
+    monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g, **_: (g, {"natural": True}))
+    monkeypatch.setattr(P, "detect", lambda img: {"found": False})
+    monkeypatch.setattr(gpu, "available", lambda cap: True)
+    monkeypatch.setattr(providers, "image_task", lambda kind, prompt, imgs_, local=None, **k: (local(), {"provider": "local", "model": "flux"}))
+    monkeypatch.setattr(render.BROKER, "run_sync", lambda job, timeout=None: {"images": [{"png_b64": base64.b64encode(out).decode()}] * len(job.seeds)})
+    faces = [0.60, 0.50]                     # the closer face is the heavier body: the other drawing is kept
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **_: {"usable": True, "identity": {"same": True, "score": faces.pop(0)}})
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"studio": "true", "seed": "29", "rules": '{"base_layer": "boxers"}'}, files={"person": ("p.png", out)}).json()
+    assert len(r["poses"]) == 1 and r["poses"][0]["face_margin"] == 0.05 and r["poses"][0]["faces"] == [0.15, 0.05]
+    assert not reads
+
+
+def test_the_studio_face_comes_from_the_persons_best_photos_and_must_match_all_of_them(monkeypatch):
+    # 2026-12-25: a studio face drawn from one dark night photo matched that photo (0.52) but not his other three
+    # (0.24-0.38). His other photos (same account) give the close-ups and the face must match him in all of them.
+    from istyles_ai import gpu, person_prep, physique, providers, render
+    def png(shade):
+        b = io.BytesIO(); Image.new("RGB", (64, 96), (shade, shade, shade)).save(b, "PNG"); return b.getvalue()
+    me, other_me, stranger = png(10), png(20), png(30)
+    monkeypatch.setattr(physique, "read", lambda img: {})
+    monkeypatch.setattr(render, "STUDIO_DRAWS", 1)
+    monkeypatch.setattr(person_prep, "frame", lambda img, mode: (img, {"hires": None}))
+    monkeypatch.setattr(person_prep, "restage", lambda img: img)
+    monkeypatch.setattr(person_prep, "natural_or_restored", lambda f, m, g, **_: (g, {"natural": True}))
+    used = []
+    monkeypatch.setattr(person_prep, "best_faces", lambda ims, k=2: used.append([i.getpixel((0, 0))[0] for i in ims]) or ims[:k])
+    monkeypatch.setattr(P, "detect", lambda img: {"found": False})
+    shade = lambda im: im.getpixel((0, 0))[0]
+    # the photo vs a candidate: his own other photo is him, the stranger is not; the drawing vs each anchor
+    match = {(10, 20): 0.6, (10, 30): 0.2, (10, 40): 0.50, (20, 40): 0.30}
+    monkeypatch.setattr(P, "same_person", lambda a, b: {"score": match[(shade(a), shade(b))], "same": match[(shade(a), shade(b))] >= 0.363})
+    monkeypatch.setattr(gpu, "available", lambda cap: True)
+    prompts_seen = []
+    monkeypatch.setattr(providers, "image_task", lambda kind, prompt, imgs_, local=None, **k: (prompts_seen.append((prompt, len(imgs_))) or local(), {"provider": "local", "model": "flux"}))
+    jobs = []
+    monkeypatch.setattr(render.BROKER, "run_sync", lambda job, timeout=None: jobs.append(job) or {"images": [{"png_b64": base64.b64encode(png(40)).decode()}]})
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **_: {"usable": True, "identity": {"same": True, "score": 0.50}})
+    with TestClient(app, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"studio": "true", "seed": "41"},
+                   files=[("person", ("p.png", me)), ("others", ("o1.png", other_me)), ("others", ("o2.png", stranger))]).json()
+    assert used == [[10, 20]]                                    # the stranger's photo is never used
+    assert r["studio"]["other_photos"] == {"sent": 2, "same_person": 1} and r["studio"]["face_refs"] == 2
+    assert "Images 2 and 3 are close-ups of this same person's face" in prompts_seen[0][0] and prompts_seen[0][1] == 3
+    assert len(jobs[0].images) == 3
+    # 0.50 on the photo itself but 0.30 on his other photo: the mean 0.40 is below the bar, so it is not used
+    assert r["poses"] == [] and "mean over their photos" in r["rejected"][0]["why"]
+
+
+def test_only_front_on_faces_are_face_references(monkeypatch):
+    # his mirror selfies (head turned, phone over the face) as close-ups made FLUX copy the selfie, phone and all
+    from istyles_ai import person_prep
+    big_turned, small_front, mid_front = (Image.new("RGB", (400, 600), (c, c, c)) for c in (10, 20, 30))
+    boxes = {10: (100, 100, 150, 180), 20: (100, 100, 60, 70), 30: (100, 100, 90, 110)}
+    monkeypatch.setattr(person_prep, "detect_face", lambda im: boxes[im.getpixel((0, 0))[0]])
+    monkeypatch.setattr(P, "_chin_reading", lambda im: (0.5, im.getpixel((0, 0))[0] != 10))
+    monkeypatch.setattr(person_prep, "blur_score", lambda im, f: 100.0)
+    got = person_prep.best_faces([big_turned, small_front, mid_front], 2)
+    assert [g.size for g in got] == [(209, 209), (133, 133)]          # the 90 px face first, the turned one never
+    monkeypatch.setattr(P, "_chin_reading", lambda im: (0.5, False))
+    assert person_prep.best_faces([big_turned, small_front], 2) == []

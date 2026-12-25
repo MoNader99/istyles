@@ -67,3 +67,29 @@ def test_a_heavy_body_is_never_slimmed():
     h = prompts.studio_model("standing", None, who="woman", build={"build": "plus-size"})
     assert "same heavy body size" in h and "hangs loosely" not in h
     assert "hangs loosely" in prompts.studio_model("standing", None, who="woman", build={"over": False})
+
+
+def test_a_fit_man_whose_bmi_reads_sturdy_is_drawn_athletic_not_thick():
+    # 2026-12-25: the founder (gym-trained) is in the BMI 27-32 band; "solid, sturdy ... a slightly thick waist" drew
+    # him chunky. When his photo clearly reads not overweight, the weight is muscle.
+    from istyles_ai import physique as PH, prompts as PR
+    m = {"heightCm": 180, "weightKg": 92}                     # fictional: BMI 28.4
+    assert PR.build_word(m, "man") == "solid, sturdy"
+    assert PR.build_word(m, "man", muscular=True) == "fit, athletic"
+    assert PH.muscular({"over": False}, m, "man") and not PH.muscular({}, m, "man")
+    assert not PH.muscular({"over": False}, m, "woman") and not PH.muscular({"over": False}, {"heightCm": 180, "weightKg": 110}, "man")
+    t = PR.studio_model("standing", m, who="man", build={"over": False})
+    assert "fit, athletic build" in t and "toned arms" in t and "muscular arms" not in t and "thick waist" not in t and "sturdy" not in t
+    t = PR.studio_model("standing", m, who="man", build={})       # no reading: the measurements' word stays
+    assert "solid, sturdy" in t
+    assert PH.heavier({"over": False}, {"build": "plus-size"}) and not PH.heavier({}, {"build": "plus-size"})
+    assert not PH.heavier({"over": False}, {"over": False})
+
+
+def test_the_try_on_of_a_fit_man_says_athletic_when_his_photo_is_not_overweight():
+    from istyles_ai import modesty, outfit_prompt as OP
+    m = {"heightCm": 180, "weightKg": 92}                     # fictional: BMI 28.4
+    items = [OP.Item("Denim jacket", "outer"), OP.Item("Chinos", "bottom")]
+    t = OP.build(items, rules=modesty.Rules("boxers"), body=m, muscular=True)
+    assert "fit, athletic build" in t and "sturdy" not in t
+    assert "solid, sturdy" in OP.build(items, rules=modesty.Rules("boxers"), body=m)

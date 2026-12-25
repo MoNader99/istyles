@@ -25,6 +25,7 @@ from . import cache, outfit_prompt
 router = APIRouter()
 MAX_BYTES = 15 * 1024 * 1024
 JOB_TIMEOUT_S = float(os.environ.get("RENDER_JOB_TIMEOUT_S", "300"))
+TRYON_MAX_TRIES = max(1, min(int(os.environ.get("TRYON_MAX_TRIES", "4")), 6))   # versions drawn until one passes every check
 DISCLAIMER = "AI illustration of the outfit. Not a fit or size preview."
 
 
@@ -193,7 +194,8 @@ async def render_tryon(request: Request, person: UploadFile = File(...), garment
 
     outfit item: {"name": "cream overshirt", "slot": "base|mid|outer|bottom|shoes|accessory", "wear": "open|closed|tucked|untucked|..."}
     body: the user's saved measurements as JSON ({"heightCm": 165, "weightKg": 60, ...}); the outfit is drawn on that build.
-    retry=true with one seed (what the API sends): when that version misses a piece or the face check, one more seed is tried.
+    retry=true with one seed (what the API sends): versions are drawn until one has every piece (accessories you can see
+    included), a verified face and no extra leg, up to TRYON_MAX_TRIES; only those are returned (else the best one).
     Reference sizes: garment_side / person_side px. Measured on the RTX 3060 (2026-12-23): 384 / 768 with a 768x1152
     generation keeps the same layering, colours and details as 768 / 1248 at 832x1248, in 17.5 s instead of 44 s on
     the GPU (19 s end to end). The real face is restored from the full-size photo afterwards. Output: image_format png|jpeg|webp,
@@ -281,8 +283,22 @@ async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds,
         cache.FRAMES.put(fkey, framed_meta)
     framed, meta = framed_meta
     face = person_prep.face_reference(meta, framed)
+    from . import physique, prompts
+    fit = False
+    if dress.who == "man" and prompts.build_word(m or {}) == "full-figured":
+        # his BMI says "solid, sturdy": the photo decides whether that is muscle (the local model, once per photo)
+        bkey = cache.key("build", p_data, framing)
+        build = cache.RESULTS.get(bkey)
+        if build is None:
+            try:
+                build = await asyncio.to_thread(physique.read, framed)
+            except Exception:
+                build = {}
+            if build:                      # an offline or unsure reading is asked again next time
+                cache.RESULTS.put(bkey, build)
+        fit = physique.muscular(build, m, dress.who)
     prompt = outfit_prompt.build(items, framing, feet_visible=meta["feet_visible"], rules=dress, cover=cover,
-                                 face_image=len(items) + 2 if face is not None else None, body=m)
+                                 face_image=len(items) + 2 if face is not None else None, body=m, muscular=fit)
     refs = [_jpeg(framed, pside, 95)] + [_jpeg(g, side) for g in g_imgs] + ([_jpeg(face, 512, 95)] if face is not None else [])
     job = Job(secrets.token_hex(8), "tryon", prompt, refs, *(size or framed.size), _steps(steps), _seeds(seeds))
     # Diagnostics only: no images, no garment names.
@@ -291,21 +307,30 @@ async def _flux_tryon(p_data, items, g_imgs, framing, side, pside, steps, seeds,
     t0 = time.time()
     res = await BROKER.run(job)
     res["images"] = await asyncio.to_thread(_finish, framed, meta, res["images"], items, g_imgs, image_format, max_side)
-    if retry and len(job.seeds) == 1 and not _good(res["images"][0]):
-        # one version is the fast path (~35 s); a version that misses a piece or the face check gets one more try
-        print(f"tryon {job.id} seed {job.seeds[0]} failed a check, trying seed {job.seeds[0] + 1}", flush=True)
-        job2 = Job(secrets.token_hex(8), "tryon", prompt, refs, *(size or framed.size), _steps(steps), [job.seeds[0] + 1])
-        more = (await BROKER.run(job2))["images"]
-        more = await asyncio.to_thread(_finish, framed, meta, more, items, g_imgs, image_format, max_side)
+    used = list(job.seeds)
+    while retry and len(job.seeds) == 1 and len(used) < TRYON_MAX_TRIES and not any(_good(im) for im in res["images"]):
+        # quality before speed (2026-12-25: a version without his beanie or bag was shown): a version that misses a
+        # piece, the face check or has an extra leg is drawn again, up to TRYON_MAX_TRIES versions (~45 s each)
+        nxt = max(used) + 1
+        print(f"tryon {job.id}: no version passes every check after {len(used)}, trying seed {nxt}", flush=True)
+        jn = Job(secrets.token_hex(8), "tryon", prompt, refs, *(size or framed.size), _steps(steps), [nxt])
+        more = await asyncio.to_thread(_finish, framed, meta, (await BROKER.run(jn))["images"], items, g_imgs,
+                                       image_format, max_side)
+        used.append(nxt)
         res["images"] = _rank(res["images"] + more)
-    if retry and not _legs_ok(res["images"][0]):
+    if retry and len(job.seeds) > 1 and not _legs_ok(res["images"][0]):
         # a third leg is never shown: one more version (each seed draws it in ~5% of pictures, 2026-12-24)
-        seed = max(job.seeds) + 2
+        seed = max(used) + 2
         print(f"tryon {job.id}: an extra leg in every version, trying seed {seed}", flush=True)
         job3 = Job(secrets.token_hex(8), "tryon", prompt, refs, *(size or framed.size), _steps(steps), [seed])
         more = await asyncio.to_thread(_finish, framed, meta, (await BROKER.run(job3))["images"], items, g_imgs,
                                        image_format, max_side)
         res["images"] = _rank(res["images"] + more)
+    if retry:
+        # only versions that pass every check are shown; when none does, only the best one (never a worse extra)
+        res["images"] = [im for im in res["images"] if _good(im)] or res["images"][:1]
+        for rank, im in enumerate(res["images"], 1):
+            im["rank"] = rank
     print(f"tryon {job.id} total {time.time() - t0:.1f}s", flush=True)
     print(f"tryon {job.id} ranked=" + str([{"seed": im.get("seed"), "face": "natural" if (im.get("identity") or {}).get("natural") else
           "pasted" if (im.get("identity") or {}).get("restored") else "none",
@@ -458,10 +483,14 @@ async def pose_detect(request: Request, person: UploadFile = File(...)):
 @router.post("/render/poses")
 async def render_poses(request: Request, person: UploadFile = File(...), poses: str = Form(""),
                        external_consent: bool = Form(False), image_format: str = Form("webp"), max_side: int = Form(1536),
-                       seed: int = Form(1), body: str = Form(""), studio: bool = Form(False), rules: str = Form("")):
+                       seed: int = Form(1), body: str = Form(""), studio: bool = Form(False), rules: str = Form(""),
+                       others: list[UploadFile] | None = File(None)):
     """Pose suggestions from the user's body photo: the same person and clothes in other poses (AI_BODY_POSES:
     Nano Banana only with external_consent from the user's consent record, else FLUX.2 klein on the PC with the
-    real face restored). Each image is checked here (MediaPipe pose + SFace identity); only usable ones return."""
+    real face restored). Each image is checked here (MediaPipe pose + SFace identity); only usable ones return.
+    others (studio only, up to 4): the same account's other photos of this person. The ones SFace confirms are the
+    same person give the face close-ups and are identity anchors: the studio face must match the person in all of
+    them (the mean), not only the one photo."""
     _client_local(request)
     from . import person_prep, pose, providers
     ids = [p.strip() for p in poses.split(",") if p.strip()] or (["studio"] if studio else list(pose.DEFAULT_POSES))
@@ -473,6 +502,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         raise HTTPException(422, "image_format must be png, jpeg or webp")
     max_side = max(512, min(int(max_side or 1536), 4096))
     p_data = await _read_bytes(person)
+    o_data = [await _read_bytes(o) for o in (others or [])[:4]] if studio else []
     seed = max(1, min(int(seed), 1_000_000))       # a retry asks for another seed: another image, not the cached one
     m = _body(body)
     from . import modesty, prompts
@@ -495,7 +525,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
     heavy = physique.heavy(build, m, dress.who)
     rkey = cache.key("poses", p_data, ",".join(ids), external_consent, image_format, max_side, seed,
                      json.dumps(m, sort_keys=True), studio, dress.hijab, dress.base_layer, dress.child,
-                     json.dumps(build, sort_keys=True))
+                     json.dumps(build, sort_keys=True), STUDIO_DRAWS if studio else 1, *o_data)
     hit = cache.RESULTS.get(rkey)
     if hit is not None:
         return {**hit, "cached": True}
@@ -525,16 +555,32 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         ids = (keep + spare)[:len(ids)]
 
     face_ref = person_prep.face_reference(meta, framed) if studio else None
+    anchors: list = []                       # the person's other photos, confirmed the same person
+    if o_data:
+        def verify():
+            ok = []
+            for d in o_data:
+                try:
+                    im = _decode(d)
+                except Exception:
+                    continue
+                if pose.same_person(original, im).get("same") is True:   # another person's photo is never used
+                    ok.append(im)
+            return ok
+        anchors = await asyncio.to_thread(verify)
+    face_refs = (await asyncio.to_thread(person_prep.best_faces, [original] + anchors, 2)) if anchors else []
+    face_refs = face_refs or ([face_ref] if face_ref is not None else [])     # no front-on face elsewhere: the photo's own
 
     who = dress.who
     sex = who if who in ("man", "woman") else ""          # women and men get their own pose wording; children neutral
     # the studio photo is drawn at 1024x1536 (a 2x enlargement of 768x1152 left every face soft, 2026-12-24)
     gw, gh = (STUDIO_W, STUDIO_H) if studio else (framed.width, framed.height)
+    drawn: dict[str, list[bytes]] = {}       # a studio photo's other drawings on the PC, compared after the first
 
     async def generate(pid: str, local_only: bool = False):
         words = pose.studio_words(who) if pid == "studio" else pose.pose_words(pid, sex)
-        prompt = (prompts.studio_model(words, m, head_covering=dress.hijab,
-                                       face_image=2 if face_ref is not None else None, who=who, build=build) if studio
+        prompt = (prompts.studio_model(words, m, head_covering=dress.hijab, face_image=2 if face_refs else None,
+                                       who=who, build=build, face_count=len(face_refs)) if studio
                   else pose.pose_prompt(pid, m, sex))
         t = time.time()
 
@@ -543,10 +589,16 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             if not gpu.available("generate"):
                 return None
             ref1 = original.resize((gw, gh), Image.LANCZOS) if studio else framed
-            refs = [_jpeg(ref1, max(gw, gh), 95)] + ([_jpeg(face_ref, 512, 95)] if face_ref is not None else [])
-            job = Job(secrets.token_hex(8), "pose", prompt, refs, gw, gh, 4, [seed])
+            refs = [_jpeg(ref1, max(gw, gh), 95)] + ([_jpeg(f, 512, 95) for f in face_refs] if studio
+                                                     else [_jpeg(face_ref, 512, 95)] if face_ref is not None else [])
+            # the studio photo is drawn several times (one seed gave his face 0.82, the next 0.43, 2026-12-25) and the
+            # closest face is kept: quality before speed (each drawing ~35 s on the PC)
+            seeds = [seed + i for i in range(STUDIO_DRAWS)] if studio else [seed]
+            job = Job(secrets.token_hex(8), "pose", prompt, refs, gw, gh, 4, seeds, timeout=240 + 60 * len(seeds))
             try:
-                return base64.b64decode(BROKER.run_sync(job, 300)["images"][0]["png_b64"])
+                imgs = [base64.b64decode(i["png_b64"]) for i in BROKER.run_sync(job)["images"]]
+                drawn[pid] = imgs[1:]
+                return imgs[0]
             except Exception as e:
                 print(f"poses: FLUX job for {pid} failed: {e!r}", flush=True)
                 raise
@@ -556,7 +608,7 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
                 out, pm = await asyncio.to_thread(flux), {"provider": "local", "model": "local"}
             else:
                 # the prompt names image 2 (the face close-up): the paid model gets it too, not only FLUX (2026-12-24)
-                ext = [original] + ([face_ref] if face_ref is not None and studio else [])
+                ext = [original] + (face_refs if studio else [])
                 out, pm = await asyncio.to_thread(providers.image_task, "body_poses", prompt, ext, local=flux,
                                                   personal=True, consent=external_consent and not dress.child)
         except Exception as e:
@@ -571,25 +623,51 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         t = time.time()
         gen = Image.open(io.BytesIO(out)).convert("RGB")
         if pm.get("provider") == "local" and studio:
+            if STUDIO_DEBUG_DIR:          # lab only (unset in the app): every drawing as FLUX made it, with its face score
+                k = f"{int(time.time() * 1000)}"
+                gen.save(f"{STUDIO_DEBUG_DIR}/{k}-raw.jpg", quality=92)
+                print(f"studio debug {k}: face={pose.same_person(original, gen).get('score')}", flush=True)
             # the studio photo: FLUX draws the face from the close-up; its own face is kept when verified (a pasted face
             # from a small or blurry photo looked smeared with a seam at the mouth, 2026-12-24)
-            gen, ident = person_prep.natural_or_restored(framed, meta, gen)
+            gen, ident = person_prep.natural_or_restored(framed, meta, gen, beard_possible=dress.base_layer == "boxers" and not dress.child)
         elif pm.get("provider") == "local":         # FLUX keeps the framing: paste the real face back when it aligns
             gen, ident = person_prep.restore_identity(framed, meta, gen)
         else:
             ident = {"restored": False, "reason": "external model"}
         gen = person_prep.restage(gen)
-        chk = pose.check_suggestion(original, gen, pid)
+        chk = pose.check_suggestion(original, gen, pid, beard_possible=dress.base_layer == "boxers" and not dress.child)
         score = (chk.get("identity") or {}).get("score")
         need = STUDIO_MIN_NATURAL if ident.get("natural") else STUDIO_MIN_IDENTITY
-        if studio and chk["usable"] and not (isinstance(score, (int, float)) and score >= need):
+        across, main = None, score
+        if studio and anchors and isinstance(score, (int, float)):
+            # the face must be the person in all of their photos, not a copy of one photo's face
+            each = [score] + [pose.same_person(a, gen).get("score") for a in anchors]
+            each = [s for s in each if isinstance(s, (int, float))]
+            across = {"each": each, "mean": round(sum(each) / len(each), 3)}
+            score, need = across["mean"], STUDIO_MIN_ACROSS
+        margin = round(score - need, 3) if isinstance(score, (int, float)) else None   # drawn and pasted faces compared fairly
+        pasted_loose = bool(across) and not ident.get("natural") and not main >= STUDIO_MIN_IDENTITY   # a smeared paste
+        if studio and chk["usable"] and (not (isinstance(score, (int, float)) and score >= need) or pasted_loose):
             # every try-on starts from the studio photo: a face that only loosely matches is not good enough
-            chk = {**chk, "usable": False, "why": f"face match {score} below {need} for a studio photo"}
+            chk = {**chk, "usable": False, "why": f"face match {score} below {need} for a studio photo"
+                                                    + (" (mean over their photos)" if across else "")}
+        if studio and chk["usable"] and build.get("over") is False:
+            # a body drawn heavier than the photo is never the base picture (the founder drawn chunky, 2026-12-25)
+            try:
+                drawn_build = physique.read(gen)
+            except Exception:
+                drawn_build = {}
+            if physique.heavier(build, drawn_build):
+                chk = {**chk, "usable": False, "why": "body drawn heavier than in the photo"}
         if max(gen.size) > max_side:
             gen.thumbnail((max_side, max_side), Image.LANCZOS)
         rec = {"id": pid, "label": label, "usable": chk["usable"], "check": chk,
                "face_restored": ident.get("restored", False), "provider": pm.get("provider"), "model": pm.get("model"),
                "seconds": round(gen_s + time.time() - t, 1), "width": gen.width, "height": gen.height}
+        if studio:
+            rec["face_margin"] = margin
+            if across:
+                rec["face_across"] = across
         if chk.get("why"):
             rec["why"] = chk["why"]
         if chk["usable"]:
@@ -611,6 +689,16 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
         for r in fixed.values():
             r["paid_rejected"] = next(x.get("why") for x in results if x["id"] == r["id"])
         results = [fixed.get(r["id"], r) for r in results]
+    for i, r in enumerate(results):          # the studio photo: the usable drawing with the closest face
+        more = drawn.pop(r["id"], []) if r.get("provider") == "local" else []
+        if not more:
+            continue
+        pm = {"provider": r.get("provider"), "model": r.get("model")}
+        tries = [r] + [await asyncio.to_thread(finish, r["id"], out, pm, 0.0) for out in more]
+        best = max(tries, key=lambda x: (x["usable"], x.get("face_margin") if x.get("face_margin") is not None else -9))
+        results[i] = {**best, "draws": len(tries), "faces": [x.get("face_margin") for x in tries],
+                      "seconds": round(sum(x.get("seconds") or 0 for x in tries), 1),
+                      **({"paid_rejected": r["paid_rejected"]} if r.get("paid_rejected") else {})}
     print(f"poses {len(ids)} in {time.time() - t0:.1f}s: " + ", ".join(
         f"{r['id']}={'ok' if r['usable'] else 'rejected'}({r.get('provider')},{r.get('seconds')}s,"
         f"id={((r.get('check') or {}).get('identity') or {}).get('score')},pose={((r.get('check') or {}).get('pose') or {})})"
@@ -621,7 +709,8 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             "photo_pose": {k: orig_pose.get(k) for k in ("facing", "arms")} if orig_pose.get("found") else None,
             "seconds": round(time.time() - t0, 1)}
     if studio:   # what the studio photo was drawn from (no measurements in it): the build read and the leg stretch
-        body["studio"] = {"build": build, "who": dress.who, "legs_stretched": (meta.get("legs_fix") or {}).get("stretched", 1.0)}
+        body["studio"] = {"build": build, "who": dress.who, "legs_stretched": (meta.get("legs_fix") or {}).get("stretched", 1.0),
+                          "other_photos": {"sent": len(o_data), "same_person": len(anchors)}, "face_refs": len(face_refs)}
     if body["poses"]:
         cache.RESULTS.put(rkey, body)
     return {**body, "cached": False}
@@ -649,6 +738,10 @@ def _worn_under(img, x: str) -> str:
 # (0.46-0.55 on her own sharp studio faces, 2026-12-24); a pasted face must match closely or it looks smeared
 STUDIO_MIN_NATURAL = float(os.environ.get("STUDIO_MIN_NATURAL", "0.45"))
 STUDIO_W, STUDIO_H = 1024, 1536
+# the mean face match over all of the person's photos; his real photos match each other at 0.54-0.66 (2026-12-25)
+STUDIO_MIN_ACROSS = float(os.environ.get("STUDIO_MIN_ACROSS", "0.42"))
+STUDIO_DEBUG_DIR = os.environ.get("STUDIO_DEBUG_DIR", "")                 # lab only: saves every studio drawing
+STUDIO_DRAWS = max(1, min(int(os.environ.get("STUDIO_DRAWS", "3")), 5))   # studio drawings per request; the best face is kept
 STUDIO_MIN_IDENTITY = float(os.environ.get("STUDIO_MIN_IDENTITY", "0.75"))   # SFace; 0.64 on a dark night photo looked like someone else (2026-12-24)
 
 EDIT_REFUSED = {
@@ -739,7 +832,7 @@ async def render_edit(request: Request, image: UploadFile = File(...), reference
         if meta.get("provider") == "local":
             gen, _ = person_prep.restore_identity(framed, fmeta, gen)
         ident = pose.same_person(cur, gen)
-        hair = pose.facial_hair_kept(cur, gen)
+        hair = pose.facial_hair_kept(cur, gen, dress.base_layer == "boxers" and not dress.child)
         chk = {"identity": ident, "facial_hair": hair}
         if ident.get("same") is not True:
             return None, meta, "identity", chk

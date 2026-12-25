@@ -383,7 +383,8 @@ def restore_identity(framed: Image.Image, meta: dict, out: Image.Image) -> tuple
     return Image.fromarray(np.clip(res, 0, 255).astype(np.uint8)), info
 
 
-def natural_or_restored(framed: Image.Image, meta: dict, out: Image.Image, eyewear: bool = False) -> tuple[Image.Image, dict]:
+def natural_or_restored(framed: Image.Image, meta: dict, out: Image.Image, eyewear: bool = False,
+                        beard_possible: bool = False) -> tuple[Image.Image, dict]:
     """The generated face, kept whole when it is verifiably the same person with the same facial hair: the model drew
     it from a close-up of the face (face_reference), so it fits the new light and wears the outfit's glasses
     naturally. Pasting the photo's face is the fallback only; a pasted face cannot wear glasses, so with eyewear it is
@@ -398,7 +399,7 @@ def natural_or_restored(framed: Image.Image, meta: dict, out: Image.Image, eyewe
         whole = out.resize(ref.size, Image.LANCZOS) if out.size != ref.size else out
         out = out.resize(framed.size, Image.LANCZOS)          # what restore_identity expects
     ident = pose.same_person(ref, whole)
-    hair = pose.facial_hair_kept(ref, whole)
+    hair = pose.facial_hair_kept(ref, whole, beard_possible)
     if ident.get("same") is True and hair.get("ok") is True:
         return whole, {"restored": False, "natural": True, "identity_score": ident.get("score")}
     fixed, info = restore_identity(framed, meta, out)
@@ -421,6 +422,39 @@ def face_reference(meta: dict, framed: Image.Image, side: int = 512) -> Image.Im
         return None
     crop.thumbnail((side, side), Image.LANCZOS)
     return crop
+
+
+def face_crop(img: Image.Image, face, side: int = 512) -> Image.Image | None:
+    """The close-up face_reference makes, from any photo and face box (x, y, w, h)."""
+    x, y, w, h = face[:4]
+    cx, cy, r = x + w / 2, y + h * 0.45, max(w, h) * 0.95
+    crop = img.crop((int(max(0, cx - r)), int(max(0, cy - r)), int(min(img.width, cx + r)), int(min(img.height, cy + r))))
+    if min(crop.size) < 48:
+        return None
+    crop = crop.convert("RGB")
+    crop.thumbnail((side, side), Image.LANCZOS)
+    return crop
+
+
+def best_faces(images: list[Image.Image], k: int = 2) -> list[Image.Image]:
+    """The clearest front-on face close-ups among the person's photos (big and sharp first). One dark 512 px night
+    photo gave a studio face that matched that photo (0.52) but not his three other photos (0.24-0.38), while his
+    real photos match each other at 0.54-0.66 (2026-12-25). Only front-on faces with both cheeks in view: given his
+    mirror selfies (head turned, phone over the face), FLUX copied the selfie, phone and all."""
+    from . import pose
+    ranked = []
+    for im in images:
+        face = detect_face(im)
+        reading = pose._chin_reading(im) if face is not None else None
+        if face is None or not (reading and reading[1]):
+            continue
+        crop = face_crop(im, face)
+        if crop is None:
+            continue
+        sharp = blur_score(im, face) or 0.0
+        ranked.append((min(face[2], face[3], 200.0) * (1.0 if sharp >= 40 else 0.7), crop))
+    ranked.sort(key=lambda t: -t[0])
+    return [c for _, c in ranked[:k]]
 
 
 def restore_identity_all(framed: Image.Image, meta: dict, images: list[dict], image_format: str = "png",
