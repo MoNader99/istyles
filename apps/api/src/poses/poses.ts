@@ -45,6 +45,9 @@ const STUDIO_POSES = ['studio'] as const;   // services/ai pose.STUDIO: each pro
 /** When the studio face does not match: the photo is the fix (the AI service sends the same words as its tip). */
 const FACE_TIP = "We couldn't get your face right from this photo: its features aren't clear enough. "
   + 'Take a new photo facing the camera, in good light, with nothing in front of your face.';
+/** The person's other photos sent with a studio request: the AI service takes the clearest face from them (his gym
+ *  selfie with his night photo's face matched all of his photos at 0.45 against 0.35 alone, 2026-12-25). */
+const STUDIO_OTHER_PHOTOS = 3;
 const AI_TIMEOUT_MS = 540_000;      // 4-5 poses on the home GPU (~70 s measured) with room for a cold model load
 const KEEP_UNSAVED_MS = 24 * 3600_000;
 
@@ -112,6 +115,14 @@ export class PosesService implements OnModuleInit {
     const tips: string[] = [];
     const m = await currentMeasurements(this.db, userId);
     const rules = await dressRules(this.db, userId);
+    // the same user's other real photos only: never an AI-made one (sourceAssetId set), never a deleted one. The same
+    // request flag (external) decides for them as for the main photo: no external AI consent, nothing leaves the PC
+    const otherIds = await this.db.asset.findMany({
+      where: { userId, id: { not: p.personAssetId }, kind: { in: ['BODY_PHOTO_TRYON', 'BODY_PHOTO_ORIGINAL'] }, status: 'ACTIVE', sourceAssetId: null },
+      orderBy: { createdAt: 'desc' }, take: STUDIO_OTHER_PHOTOS, select: { id: true },
+    });
+    const others = (await Promise.all(otherIds.map((o) => this.assets.readOwned(userId, o.id).then((x) => x.data).catch(() => null))))
+      .filter((d): d is Buffer => !!d);
     for (const pid of STUDIO_POSES) {
       const fd = new FormData();
       // the standard base picture: same face, true build (measurements), plain fitted basics
@@ -119,6 +130,7 @@ export class PosesService implements OnModuleInit {
       fd.append('rules', rulesJson(rules));
       if (m) fd.append('body', JSON.stringify(m));
       fd.append('person', new Blob([new Uint8Array(person.data)]), 'person.jpg');
+      for (const d of others) fd.append('others', new Blob([new Uint8Array(d)]), 'other.jpg');
       fd.append('poses', pid);
       fd.append('external_consent', p.external ? 'true' : 'false');
       fd.append('image_format', 'png');

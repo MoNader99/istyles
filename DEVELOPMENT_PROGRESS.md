@@ -245,3 +245,7 @@
   photo as it is" second (no "Try again" with the same photo). When the screen is closed, a short toast says the same.
 - Tests: API unit 93, e2e 70 (with the retake test); mobile tsc and lint clean; the tip text checked on 4 cases; the
   screen looked at in the simulator (shown by a temporary local edit, removed); `smoke --ios` passed (0 errors).
+- Later (from main 946c617): a studio request also sends up to 3 of the user's other real photos ("others": ACTIVE
+  try-on photos and originals, never AI-made or deleted ones, never another user's) for the clearest face, under the
+  same external-AI consent flag. For the founder these are his 4 phone photos (875142a7 is AI-made, e592c5e9 deleted).
+  API unit 93, e2e 71.

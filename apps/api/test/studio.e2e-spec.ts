@@ -106,6 +106,30 @@ describe('studio model photo on upload', () => {
     expect(seen.slice(n).map((x) => /name="seed"\r\n\r\n(\d+)/.exec(x)?.[1])).toEqual(['8']);   // attempt 1, one request
   });
 
+  it('sends the user\'s other real photos for the face: never a studio photo, another user\'s photo or the photo itself', async () => {
+    const a = await newUser(t.app); const b = await newUser(t.app);
+    for (const u of [a, b]) await t.http().post('/v1/me/consents').set(auth(u.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
+    const parts = (x: string) => (x.match(/name="others"/g) ?? []).length;
+    const consent = (x: string) => /name="external_consent"\r\n\r\n(\w+)/.exec(x)?.[1];
+    mode = 'none';
+    let n = seen.length;
+    await upload(b.token, 60); await jobs.tick();                    // b's photo: never sent for a
+    expect(parts(seen[n]!)).toBe(0);                                 // b's first photo: nothing else to send
+    mode = 'ok';
+    n = seen.length;
+    const first = await upload(a.token, 61); await jobs.tick();       // a studio photo is made from it (AI-made: never sent)
+    expect(parts(seen[n]!)).toBe(0);
+    mode = 'none';
+    n = seen.length;
+    const second = await upload(a.token, 62); await jobs.tick();
+    // a's first upload (now the hidden original) is sent; its studio photo, b's photo and the photo itself are not
+    expect(parts(seen[n]!)).toBe(1);
+    expect(consent(seen[n]!)).toBe('false');                         // no external AI consent: stays on the PC
+    const studio = (await tryonPhotos(a.token)).find((x) => x.sourceAssetId === first.id);
+    expect(studio).toBeTruthy();
+    expect(second.id).not.toBe(first.id);
+  });
+
   it('asks for a better photo when the studio face does not match, in the AI service\'s words', async () => {
     const a = await newUser(t.app);
     await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
