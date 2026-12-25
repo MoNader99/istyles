@@ -85,6 +85,46 @@ async def garment_cutout(image: UploadFile = File(...)):
     return Response(png, media_type="image/png", headers={"X-Cutout-Source": src, "X-Elapsed-S": f"{secs:.2f}"})
 
 
+@app.post("/garment/front")
+async def garment_front(image: UploadFile = File(...), kind: str = Form(...)):
+    """Front view of a soft garment worn by an invisible mannequin, for the mannequin's shells: RGBA PNG (BiRefNet
+    alpha) at the generated size, portrait 2:3. Nano Banana, one paid request per photo and kind, then cached.
+    Garment photos only: 422 when the photo shows a person (nothing is sent). 503 when no image provider is available
+    (off, spending cap). Headers: X-Front-Source, X-Cost-USD (0 when cached), X-Cached."""
+    from . import cache, garment_ai
+    if kind not in garment_ai.FRONT_KINDS:
+        raise HTTPException(422, f"kind must be one of {', '.join(garment_ai.FRONT_KINDS)} (shoes and bags: use /garment/cutout)")
+    data = await read(image)
+    try:
+        img = garment.load(data)
+    except Exception:
+        raise HTTPException(400, "invalid image")
+    ckey = cache.key("garment-front", data, kind, garment_ai.FRONT_PROMPT)
+    hit = cache.RESULTS.get(ckey)
+    if hit is not None:
+        return Response(hit[0], media_type="image/png", headers={"X-Front-Source": hit[1], "X-Cost-USD": "0", "X-Cached": "1"})
+
+    def work():
+        if garment_ai.shows_person(img):
+            return 422, "the photo shows a person: front views are made from garment-only photos", {}
+        try:
+            rgba, meta = garment_ai.front_view(img)
+        except garment_ai.NoFront as e:
+            return 503, f"no image provider for the front view ({e})", {}
+        if rgba is None:
+            return 502, "the generated front view had no garment in it", meta
+        buf = io.BytesIO()
+        rgba.save(buf, "PNG", compress_level=3)
+        return 200, buf.getvalue(), meta
+    code, body, meta = await _heavy(work)
+    cost = {"X-Cost-USD": f"{meta.get('usd', 0.0):.4f}"}
+    if code != 200:
+        raise HTTPException(code, body, headers=cost if meta else None)
+    src = f"{meta['model']} ({meta['provider']})"
+    cache.RESULTS.put(ckey, (body, src))
+    return Response(body, media_type="image/png", headers={"X-Front-Source": src, "X-Cached": "0", **cost})
+
+
 @app.post("/garment/check-photo")
 async def garment_check_photo(image: UploadFile = File(...)):
     """Local check of a garment photo before analysis: {usable, reasons, retake_advice}."""

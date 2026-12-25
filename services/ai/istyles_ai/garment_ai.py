@@ -5,6 +5,7 @@ Measured colours (k-means on the item's own pixels) back up the model's colour w
 When the PC is offline the old local heuristics answer, clearly marked as such (lower confidence).
 """
 from __future__ import annotations
+import io
 import json
 import re
 
@@ -306,6 +307,49 @@ def cutout_rgba(img: Image.Image) -> tuple[Image.Image, str]:
     out = img.copy()
     out.putalpha(Image.fromarray(np.where(keep, m, 0).astype(np.uint8)))
     return out, src
+
+
+# Front view for the mannequin (agreed with the redesign session, 2026-12-25): soft pieces only; shoes use the cutout.
+FRONT_KINDS = ("top", "outer", "dress", "bottom", "skirt")
+FRONT_PROMPT = (
+    "The exact same garment as in the photo, worn by an invisible ghost mannequin. Straight front view, sleeves relaxed "
+    "about 20\u00b0 away from the body, trouser legs straight and slightly apart. The whole garment in frame, centred, "
+    "with a small margin. Plain white background; no person, hanger, props or cast shadow. Keep every colour, print, "
+    "logo, button, pocket and seam exactly as in the photo, and add nothing."
+)
+
+
+class NoFront(RuntimeError):
+    """No image provider could make the front view (Nano Banana off, spending cap reached, provider down)."""
+
+
+PERSON_FACE = 0.85   # YuNet score. Measured: real faces 0.92-0.94 (30/30 lab people), garment prints and hoods <= 0.76
+
+
+def shows_person(img: Image.Image) -> bool:
+    """A face in the photo (YuNet >= PERSON_FACE). Front views go to Google, so a photo with a visible face (a model,
+    a selfie) is never sent. Limit: a body with its face fully hidden (a mirror selfie behind the phone) is not caught;
+    MediaPipe pose and the skin segmenter both fired on plain garments (pose saw a "body" in 6 of 149, skin up to 45%)."""
+    from . import person_prep
+    return bool(person_prep.detect_faces(img, PERSON_FACE))
+
+
+def front_view(img: Image.Image) -> tuple[Image.Image | None, dict]:
+    """The garment as worn by an invisible mannequin, front on: ONE Nano Banana request with the isolated item (cut out
+    on white: no room, no hanger), portrait 2:3, then BiRefNet -> RGBA at the generated size. (None, meta) when the
+    generated picture has no garment in it (paid for all the same: meta["usd"]). Raises NoFront without a provider."""
+    img = prepare(img)
+    mask, _ = item_mask(img)
+    out, meta = providers.image_task("garment_front", FRONT_PROMPT, [isolate(img, mask)], local=lambda: None,
+                                     aspect="2:3")
+    if not out:
+        raise NoFront("; ".join(meta.get("tried") or []) or "no image provider")
+    info = {"model": meta["model"], "provider": meta["provider"], "usd": round(meta.get("usd", 0.0), 4), "ms": meta.get("ms")}
+    try:
+        rgba, seg = cutout_rgba(Image.open(io.BytesIO(out)).convert("RGB"))
+    except NoItem:
+        return None, info
+    return rgba, {**info, "segmentation": seg}
 
 
 def isolate(img: Image.Image, mask: np.ndarray) -> Image.Image:

@@ -54,6 +54,9 @@ DEFAULTS = {
     "verify": "claude:claude-haiku-5-5,gemini:gemini-3.5-flash-lite,local",
     "product_photo": "nanobanana:gemini-nano-banana-2.1,local",
     "body_poses": "nanobanana:gemini-nano-banana-2.1,local",
+    # front view of a garment on an invisible mannequin (for the mannequin's shells): Nano Banana only. FLUX klein
+    # invented garments here in the lab (a tutu became a dress, trousers a jumpsuit).
+    "garment_front": "nanobanana:gemini-nano-banana-2.1",
 }
 # list prices per million tokens (input, output), for the usage report; verified 2026-12-23 where noted
 PRICES = {"claude-haiku-5-5": (0.10, 0.50), "gemini-3.5-flash-lite": (0.30, 2.50)}
@@ -134,6 +137,7 @@ class Health:
     resting_until: float = 0.0
     reason: str = ""
     cost_usd: float = 0.0
+    last_usd: float = 0.0
 
 
 HEALTH: dict[str, Health] = {}
@@ -281,12 +285,13 @@ def _gemini_json(model: str, prompt: str, schema: dict, images: list[bytes], max
     return r.text or ""
 
 
-def _nanobanana_image(model: str, prompt: str, images: list[bytes], h: Health) -> bytes:
+def _nanobanana_image(model: str, prompt: str, images: list[bytes], h: Health, aspect: str | None = None) -> bytes:
     from google.genai import errors, types
     parts = [types.Part.from_bytes(data=b, mime_type="image/jpeg") for b in images] + [prompt]
+    extra = {"image_config": types.ImageConfig(aspect_ratio=aspect)} if aspect else {}
     try:
         r = _gemini().models.generate_content(model=model, contents=parts, config=types.GenerateContentConfig(
-            response_modalities=["IMAGE"]))
+            response_modalities=["IMAGE"], **extra))
     except errors.ClientError as e:
         if e.code in (401, 403):
             raise ProviderDown("key rejected or billing required", "auth")
@@ -298,7 +303,7 @@ def _nanobanana_image(model: str, prompt: str, images: list[bytes], h: Health) -
             if getattr(p, "inline_data", None) and p.inline_data.data:
                 u = getattr(r, "usage_metadata", None)
                 usd = IMAGE_PRICE.get(model, Budget.RESERVE["image"]) + ((u.prompt_token_count or 0) * 0.5 / 1e6 if u else 0)
-                h.images += 1; h.cost_usd += usd; BUDGET.charge(model, usd)
+                h.images += 1; h.cost_usd += usd; h.last_usd = usd; BUDGET.charge(model, usd)
                 return p.inline_data.data
     raise ProviderDown("no image returned")
 
@@ -379,7 +384,8 @@ def json_task(task: str, prompt: str, schema: dict, images: list[Image.Image] | 
 
 
 def image_task(task: str, prompt: str, images: list[Image.Image], *, local: Callable[[], bytes | None],
-               personal: bool = False, consent: bool = False, image_side: int = 1024) -> tuple[bytes | None, dict]:
+               personal: bool = False, consent: bool = False, image_side: int = 1024,
+               aspect: str | None = None) -> tuple[bytes | None, dict]:
     """Image generation for a task (premium product photo, body poses): Nano Banana when enabled, else local."""
     imgs = [_jpeg(i, image_side) for i in images]
     tried = []
@@ -392,8 +398,10 @@ def image_task(task: str, prompt: str, images: list[Image.Image], *, local: Call
         t = time.time()
         try:
             h.calls += 1
+            usd = 0.0
             if kind == "nanobanana":
-                data = _nanobanana_image(model, prompt, imgs, h)
+                data = _nanobanana_image(model, prompt, imgs, h, aspect)
+                usd = h.last_usd
             elif kind == "local":
                 data = local()
                 if data is None:
@@ -401,7 +409,7 @@ def image_task(task: str, prompt: str, images: list[Image.Image], *, local: Call
             else:
                 raise ProviderDown(f"{kind} cannot generate images")
             h.last_ms = int((time.time() - t) * 1000)
-            return data, {"provider": kind, "model": model or "local", "ms": h.last_ms, "tried": tried}
+            return data, {"provider": kind, "model": model or "local", "ms": h.last_ms, "tried": tried, "usd": usd}
         except ProviderDown as e:
             h.failures += 1; h.reason = e.reason
             if kind != "local":

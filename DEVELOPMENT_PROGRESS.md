@@ -203,3 +203,21 @@
   kept; PC GPU else Mac (`X-Cutout-Source`), 422 when nothing is found. 0.2-1.6 s on the PC up to 12 MP, 0.6 s on the Mac
   at 768x960.
 - Gemini checks: about 150 calls, $0.15 (spend file $5.37 -> $5.52 of $18). Tests: AI 166 passed, 1 skipped; API unit 20, e2e 49; tsc clean.
+
+## 2026-12-25: garment front views for the mannequin; shape + cutout + front for 10 items per account
+- New `POST /garment/front` (image, kind = top|outer|dress|bottom|skirt): the garment isolated on white (BiRefNet) is
+  sent to Nano Banana 2.1 (chain `garment_front`, no local fallback: FLUX klein invented garments in the lab) with one
+  fixed prompt (invisible ghost mannequin, straight front view, 2:3), then cut out again. Returns an RGBA PNG with
+  `X-Front-Source`, `X-Cost-USD`, `X-Cached` (memory cache per photo + kind + prompt). 422 = wrong kind or a person in
+  the photo, 503 = no image provider, 502 = no garment in the result (cost still reported).
+- Person check before anything is sent: a face at >= 0.85 (YuNet). Measured: 0/149 lab garments flagged, 75/75 lab
+  people caught. Limit: a mirror selfie with the face hidden is not caught (pose and skin checks flagged garments).
+- `services/ai/lab/mannequin_assets.py`: for 10 items per account (founder, Yasmine) writes
+  `.local/lab/mannequin/<acct>/<itemId>/{cutout.png, front.png, item.json}` and, with `--write-db`, stores
+  `aiLabels.shape` on the main DB (backup first in `.local/backups/`). Run: 20/20 items, 17 front views (16 paid,
+  $0.547; shoes have none), shape written 20/20 and returned by the API. The fronts keep prints, buttons and belts;
+  sleeves hang closer to the body than the prompt's 20 degrees.
+- TripoSG (3D) was looked at and not adopted: the founder declined a new model.
+- The founder's old body photo e592c5e9 is retired (his words: never use it again); his new phone photos from the
+  preview app are exported to `.local/founder-media/phone-1225/` for checks.
+- Tests: AI 175 passed, 1 skipped (heavy, opt-in). Spend file $6.59 of $18 (includes other sessions' calls).
