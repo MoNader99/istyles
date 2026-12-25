@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { captureResult } from '../core/capture-result';
 import { pickFromGallery } from '../core/picker';
 import { poses, profile, type Picked } from '../core/services';
-import { studioPending } from '../features/studio-pending';
+import { faceTip, studioPending } from '../features/studio-pending';
 import { StudioProgress, StudioStage } from '../features/capture/studio-stage';
 import { Banner, Btn, Display, Err, Icon, IconBtn, Pressy, Spinner, Txt, ease, haptic, rise, type SymbolName } from '../ui/kit';
 import { STUDIO, space, useTheme } from '../ui/theme';
@@ -20,7 +20,7 @@ type Kind = 'person' | 'garment';
 type Phase = 'intro' | 'camera' | 'nocamera' | 'review' | 'studio';
 type Check = { state: 'idle' | 'checking' | 'done'; available?: boolean; issues: string[]; advice: string[]; assetId?: string };
 /** The AI studio photo made from an upload of you (on the home PC): making, made (studioId), or not possible (the upload is used). */
-type Studio = { state: 'none' | 'done' | 'failed'; studioId?: string } | { state: 'making'; since: number; studioId?: undefined };
+type Studio = { state: 'none' | 'done' | 'failed'; studioId?: string; retake?: boolean; reason?: string } | { state: 'making'; since: number; studioId?: undefined };
 const RULES: { icon: SymbolName; text: string }[] = [
   { icon: 'figure.stand', text: 'Head to shoes in the frame' },
   { icon: 'sun.max', text: 'A plain wall and soft, even light' },
@@ -141,10 +141,11 @@ export default function Capture() {
   /** The server turns the upload into a studio photo. If none passes its checks, the upload itself is the photo. */
   const makeStudio = async (uploadId: string, jobId: string) => {
     studioJob.current = jobId; setStudio({ state: 'making', since: Date.now() }); setPhase('studio');
-    const id = await studioPending.start(qc, uploadId, jobId);   // keeps going (and shows in the photo lists) if this screen closes
+    const out = await studioPending.start(qc, uploadId, jobId);   // keeps going (and shows in the photo lists) if this screen closes
     if (!live.current || studioJob.current !== jobId) return;
+    const id = out.studioId;
     if (id) { setStudio({ state: 'done', studioId: id }); setCheck((c) => ({ ...c, assetId: id })); haptic.success(); }
-    else { setStudio({ state: 'failed' }); haptic.warn(); }
+    else { setStudio({ state: 'failed', retake: out.retake, reason: out.reason }); haptic.warn(); }
   };
 
   const shoot = async () => {
@@ -322,16 +323,29 @@ export default function Capture() {
             </Animated.View>)}
           {studio.state === 'failed' && (
             <Animated.View key="failed" entering={FadeInDown.duration(420).easing(ease).withInitialValues(rise)} style={{ gap: space.l }}>
-              <View style={{ gap: 8 }}>
-                <Display size={32} testID="studio-failed-title">We couldn’t make it this time</Display>
-                <Txt v="subhead" color={t.text2}>Use your photo as it is, or try again.</Txt>
-              </View>
-              <Err error={error} />
-              <View style={{ gap: space.s }}>
-                <Btn title="Use my photo as it is" icon="checkmark" onPress={() => use(true)} testID="capture-original" />
-                <Btn kind="secondary" title="Try again" icon="arrow.clockwise" onPress={restudio} testID="capture-studio" />
-                <Btn kind="plain" size="m" title="Retake" onPress={retake} testID="capture-retake" />
-              </View>
+              {studio.retake ? <>
+                {/* the face didn't match: a better photo is the fix, not another try with this one */}
+                <View style={{ gap: 8 }}>
+                  <Display size={32} testID="studio-failed-title">We couldn’t get your face right</Display>
+                  <Txt v="subhead" color={t.text2} testID="studio-failed-tip">{faceTip(studio.reason)}</Txt>
+                </View>
+                <Err error={error} />
+                <View style={{ gap: space.s }}>
+                  <Btn title="Retake" icon="arrow.counterclockwise" onPress={retake} testID="capture-retake" />
+                  <Btn kind="secondary" title="Use my photo as it is" onPress={() => use(true)} testID="capture-original" />
+                </View>
+              </> : <>
+                <View style={{ gap: 8 }}>
+                  <Display size={32} testID="studio-failed-title">We couldn’t make it this time</Display>
+                  <Txt v="subhead" color={t.text2}>Use your photo as it is, or try again.</Txt>
+                </View>
+                <Err error={error} />
+                <View style={{ gap: space.s }}>
+                  <Btn title="Use my photo as it is" icon="checkmark" onPress={() => use(true)} testID="capture-original" />
+                  <Btn kind="secondary" title="Try again" icon="arrow.clockwise" onPress={restudio} testID="capture-studio" />
+                  <Btn kind="plain" size="m" title="Retake" onPress={retake} testID="capture-retake" />
+                </View>
+              </>}
             </Animated.View>)}
         </View>
       </ScrollView>

@@ -9,6 +9,14 @@ import { toast } from '../ui/toast';
  * a message says when it is done, so nothing happens out of sight.
  */
 type Entry = { state: 'making' } | { state: 'done'; studioId: string } | { state: 'failed' };
+/** How a studio job ended: the studio photo, or none (the upload is used); retake when the face didn't match, with why. */
+export type StudioOutcome = { studioId?: string; retake?: boolean; reason?: string };
+
+/** The retake tip shown under "We couldn’t get your face right", without saying that twice. */
+export function faceTip(reason?: string): string {
+  const rest = (reason ?? '').replace(/^we couldn['’]t get your face right[^:.]*[:.]\s*/i, '').trim();
+  return rest ? (rest[0].toUpperCase() + rest.slice(1)).replace(/'/g, '’') : 'Take a new photo facing the camera, in good light, with nothing in front of your face.';
+}
 let map = new Map<string, Entry>();
 const subs = new Set<() => void>();
 /** Uploads whose progress is on screen right now (no message needed when they finish). */
@@ -22,25 +30,28 @@ const set = (id: string, e: Entry | undefined) => {
 };
 
 export const studioPending = {
-  /** Poll the studio job for an upload; resolves with the studio photo id, or undefined when the upload is used as is. */
-  async start(qc: QueryClient, uploadId: string, jobId: string): Promise<string | undefined> {
+  /** Poll the studio job for an upload; resolves with the studio photo id, or none when the upload is used as is. */
+  async start(qc: QueryClient, uploadId: string, jobId: string): Promise<StudioOutcome> {
     set(uploadId, { state: 'making' });
-    let id: string | undefined;
+    let out: StudioOutcome = {};
     try {
       const j = await waitForJob(jobId, { intervalMs: 1500, deadlineMs: 240_000 });
-      id = j.status === 'SUCCEEDED' ? (j.result?.studioAssetId as string | null | undefined) ?? undefined : undefined;
-      set(uploadId, id ? { state: 'done', studioId: id } : { state: 'failed' });
-      return id;
+      const r = j.status === 'SUCCEEDED' ? j.result : undefined;
+      out = { studioId: (r?.studioAssetId as string | null | undefined) ?? undefined, retake: r?.retake === true,
+              reason: typeof r?.reason === 'string' ? r.reason : undefined };
+      set(uploadId, out.studioId ? { state: 'done', studioId: out.studioId } : { state: 'failed' });
+      return out;
     } catch {
       set(uploadId, { state: 'failed' });
-      return undefined;
+      return {};
     } finally {
       if (abandoned.has(uploadId)) {
         abandoned.delete(uploadId);
-        if (id) await profile.deleteAsset(id).catch(() => undefined);
-        id = undefined;
+        if (out.studioId) await profile.deleteAsset(out.studioId).catch(() => undefined);
       } else if (!watching.has(uploadId)) {
-        if (id) toast.ok('Your studio photo is ready');
+        if (out.studioId) toast.ok('Your studio photo is ready');
+        // a toast holds two lines: the short form of the tip (the capture screen shows it whole)
+        else if (out.retake) toast.error('We couldn’t get your face right. Take a new photo in good light.');
         else toast.error('A studio photo wasn’t possible. Your photo is used as it is.');
       }
       await qc.invalidateQueries({ queryKey: ['bodyPhotos'] });

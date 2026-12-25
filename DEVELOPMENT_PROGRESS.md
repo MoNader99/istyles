@@ -237,3 +237,11 @@
   (paid AI) are not needed by the app now; nothing was turned on.
 - Tests: mobile tsc and lint clean; a Maestro tap-through on the iOS simulator (Today, a look, the Fitting room: no
   mannequin anywhere, "From Today" chosen, "Try the look on" ready); `smoke --ios` passed (0 errors).
+
+## 2026-12-25 (late): a studio face that does not match asks for a better photo (from main 13add8c)
+- API (main's change and test, applied here): a studio rejected for the face returns `retake: true` and the AI
+  service's tip as `reason`; other failures `retake: false` and the old reason. The AI service now draws once.
+- App: the capture screen then says "We couldn’t get your face right" with the tip under it, Retake first and "Use my
+  photo as it is" second (no "Try again" with the same photo). When the screen is closed, a short toast says the same.
+- Tests: API unit 93, e2e 70 (with the retake test); mobile tsc and lint clean; the tip text checked on 4 cases; the
+  screen looked at in the simulator (shown by a temporary local edit, removed); `smoke --ios` passed (0 errors).

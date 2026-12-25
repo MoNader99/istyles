@@ -25,7 +25,7 @@ const Req = z.object({
 type Req = z.infer<typeof Req>;
 const StudioReq = z.object({ personAssetId: z.string().uuid() }).strict();
 
-interface AiRejected { id?: string; why?: string; check?: { pose_ok?: boolean; identity?: { same?: boolean | null }; facial_hair?: { ok?: boolean | null } } }
+interface AiRejected { id?: string; why?: string; tip?: string; check?: { pose_ok?: boolean; identity?: { same?: boolean | null }; facial_hair?: { ok?: boolean | null } } }
 
 /** Why the AI service rejected a pose, in the words a retake tip needs: pose, identity (face), facial_hair, or no_model. */
 function whyRejected(x?: AiRejected): string {
@@ -42,6 +42,9 @@ interface AiPose { id: string; label: string; image_b64?: string; provider?: str
 
 /** The studio look: ONE request per photo (no automatic second pose); the user can ask for a change instead. */
 const STUDIO_POSES = ['studio'] as const;   // services/ai pose.STUDIO: each profile's own standard studio pose
+/** When the studio face does not match: the photo is the fix (the AI service sends the same words as its tip). */
+const FACE_TIP = "We couldn't get your face right from this photo: its features aren't clear enough. "
+  + 'Take a new photo facing the camera, in good light, with nothing in front of your face.';
 const AI_TIMEOUT_MS = 540_000;      // 4-5 poses on the home GPU (~70 s measured) with room for a cold model load
 const KEEP_UNSAVED_MS = 24 * 3600_000;
 
@@ -106,6 +109,7 @@ export class PosesService implements OnModuleInit {
     let best: AiPose | undefined;
     const rejected: string[] = [];
     const reasons: { pose: string; reason: string }[] = [];
+    const tips: string[] = [];
     const m = await currentMeasurements(this.db, userId);
     const rules = await dressRules(this.db, userId);
     for (const pid of STUDIO_POSES) {
@@ -130,15 +134,19 @@ export class PosesService implements OnModuleInit {
       best = (j.poses ?? []).find((s) => s.id === pid && s.image_b64);
       if (best) break;
       rejected.push(pid);
-      reasons.push({ pose: pid, reason: whyRejected((j.rejected ?? []).find((x) => x.id === pid)) });
+      const rj = (j.rejected ?? []).find((x) => x.id === pid);
+      reasons.push({ pose: pid, reason: whyRejected(rj) });
+      if (rj?.tip) tips.push(rj.tip);
     }
     const clean = best ? await sanitizeImage(Buffer.from(best.image_b64!, 'base64'), env().MAX_UPLOAD_BYTES).catch(() => null) : null;
     await this.db.aiUsage.create({ data: { userId, operation: 'studio_model', provider: p.external ? 'local+external' : 'local',
       model: (best?.model ?? best?.provider ?? 'none').slice(0, 60), outputUnits: clean ? 1 : 0, durationMs: Date.now() - t0 } });
     if (!best || !clean) {
+      // the face did not match: the user is asked for a better photo (retake), not to wait for another try
+      const face = reasons.some((x) => x.reason.split(',').includes('identity'));
       return { studioAssetId: null, originalAssetId: p.personAssetId,
-               reason: 'No studio photo passed the face and pose checks; your photo is used as it is.',
-               rejected, reasons } as unknown as Prisma.InputJsonValue;
+               reason: face ? tips[0] ?? FACE_TIP : 'No studio photo passed the face and pose checks; your photo is used as it is.',
+               retake: face, rejected, reasons } as unknown as Prisma.InputJsonValue;
     }
     // the user may have deleted the upload while this ran: then the studio photo is not kept either
     const still = await this.db.asset.findFirst({ where: { id: p.personAssetId, userId, kind: 'BODY_PHOTO_TRYON', status: 'ACTIVE' } });

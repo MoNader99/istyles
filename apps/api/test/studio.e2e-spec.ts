@@ -11,7 +11,7 @@ describe('studio model photo on upload', () => {
   let jobs: JobsService;
   let fake: Server;
   const seen: string[] = [];
-  let mode: 'ok' | 'none' = 'ok';
+  let mode: 'ok' | 'none' | 'face' = 'ok';
   const prevUrl = process.env.LOCAL_AI_URL;
 
   beforeAll(async () => {
@@ -25,7 +25,10 @@ describe('studio model photo on upload', () => {
           ? { poses: [{ id: 'front_relaxed', label: 'Straight on', image_b64: img, provider: 'local' },
                       { id: 'studio', label: 'Studio photo', image_b64: img, provider: 'local', model: 'flux', check: { identity: { score: 0.9 } } }],
               rejected: [] }
-          : { poses: [], rejected: [{ id: 'studio' }, { id: 'front_relaxed' }] }));
+          : mode === 'face'
+            ? { poses: [], rejected: [{ id: 'studio', label: 'Studio photo', why: 'face match 0.31 below 0.75 for a studio photo',
+                                         tip: 'Take a new photo in good light (from the AI service).', check: { pose_ok: true, identity: { same: true, score: 0.31 } } }] }
+            : { poses: [], rejected: [{ id: 'studio' }, { id: 'front_relaxed' }] }));
       });
     });
     await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
@@ -101,5 +104,23 @@ describe('studio model photo on upload', () => {
     const n = seen.length;
     await jobs.tick();
     expect(seen.slice(n).map((x) => /name="seed"\r\n\r\n(\d+)/.exec(x)?.[1])).toEqual(['8']);   // attempt 1, one request
+  });
+
+  it('asks for a better photo when the studio face does not match, in the AI service\'s words', async () => {
+    const a = await newUser(t.app);
+    await t.http().post('/v1/me/consents').set(auth(a.token)).send({ type: 'BODY_PHOTO_PROCESSING_LOCAL', granted: true }).expect(201);
+    mode = 'face';
+    const up = await upload(a.token, 40);
+    await jobs.tick();
+    const job = (await t.http().get(`/v1/jobs/${up.studioJobId}`).set(auth(a.token)).expect(200)).body;
+    expect(job.status).toBe('SUCCEEDED');
+    expect(job.result).toMatchObject({ studioAssetId: null, retake: true, reason: 'Take a new photo in good light (from the AI service).',
+                                       reasons: [{ pose: 'studio', reason: 'identity' }] });
+    expect((await tryonPhotos(a.token)).map((x) => x.id)).toEqual([up.id]);          // the upload stays the try-on photo
+    mode = 'none';                                                                    // not the face: no retake asked
+    const again = (await t.http().post('/v1/poses/studio').set(auth(a.token)).send({ personAssetId: up.id }).expect(201)).body;
+    await jobs.tick();
+    const j2 = (await t.http().get(`/v1/jobs/${again.jobId}`).set(auth(a.token)).expect(200)).body;
+    expect(j2.result).toMatchObject({ retake: false, reason: 'No studio photo passed the face and pose checks; your photo is used as it is.' });
   });
 });
