@@ -2,12 +2,12 @@ import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { PRESETS, TONES, heightCm, type Base, type ShapeKey, type Tone } from '@istyles/mannequin';
-import type { MannequinShape } from '../core/services';
-import { MannequinView } from '../features/mannequin/mannequin-view';
-import { startShape, useMannequinShape } from '../features/mannequin/use-mannequin';
-import { Chip, ChipRow, Err, Screen, Segmented, SheetHeader, Txt, capWidth, gutterFor, useMeasuredWidth } from '../ui/kit';
-import { Slider } from '../ui/slider';
-import { space, useTheme } from '../ui/theme';
+import type { MannequinShape } from './service';
+import { MannequinView } from './mannequin-view';
+import { startShape, useMannequinShape } from './use-mannequin';
+import { Chip, ChipRow, Err, Screen, Segmented, SheetHeader, Txt, capWidth, gutterFor, useMeasuredWidth } from '../../ui/kit';
+import { Slider } from '../../ui/slider';
+import { space, useTheme } from '../../ui/theme';
 
 const GROUPS: { title: string; keys: ShapeKey[] }[] = [
   { title: 'Size', keys: ['height', 'weight', 'muscle'] },

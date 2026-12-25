@@ -1,7 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { DEFAULT_SHAPE, normalizeShape, wornKind, type Base, type WornKind, type WornPiece } from '@istyles/mannequin';
-import { mannequin, type MannequinShape } from '../../core/services';
+import { mannequin, type MannequinShape } from './service';
 import type { WardrobeItem } from '../../core/types';
 
 /** A closet item or a look's piece (a look's pieces carry no AI labels). */

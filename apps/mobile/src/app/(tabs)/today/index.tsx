@@ -12,7 +12,7 @@ import { ScatterLook } from '../../../features/tryon/scatter';
 import { ProfileButton } from '../../../features/profile-button';
 import { useCouple } from '../../../features/couple/use-couple';
 import { LookCard, PairCard } from '../../../features/today/look-card';
-import { useSaveLook, useSendMatch, useTodayFeed, wearOnMannequin } from '../../../features/today/use-feed';
+import { tryOnLook, useSaveLook, useSendMatch, useTodayFeed } from '../../../features/today/use-feed';
 
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Hello' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
 const cap = (s?: string | null) => (s ? s[0].toUpperCase() + s.slice(1) : '');
@@ -21,7 +21,7 @@ const INK = '#17160F';
 /**
  * Today: everything is already there when it opens. Your look of the day (you wearing it once it has been rendered),
  * looks your partner sent, then ready-made looks from your closet: for work, the weekend, dinner, a date, with your
- * newest piece, pieces not worn yet, and matching looks with your partner. A tap puts a look on your mannequin.
+ * newest piece, pieces not worn yet, and matching looks with your partner. A tap takes a look to the fitting room.
  */
 export default function Today() {
   const t = useTheme();
@@ -82,19 +82,16 @@ export default function Today() {
             </View>}
           </View>}
       </Pressy>
-      {caption(look.name, [cap(look.occasion), `${look.items.length} pieces`].filter(Boolean).join(' · '), <>
-        <Btn size="m" title={worn ? 'See it on you' : 'Try it on'} icon="sparkles" testID="today-try" onPress={() => openLook(!worn)} />
-        <IconBtn name="figure.stand" label="Wear it on your mannequin" testID="today-mannequin"
-          onPress={() => wearOnMannequin({ itemIds: look.items.map((x) => x.wardrobeItemId), reason: look.name })} />
-      </>)}
+      {caption(look.name, [cap(look.occasion), `${look.items.length} pieces`].filter(Boolean).join(' · '),
+        <Btn size="m" title={worn ? 'See it on you' : 'Try it on'} icon="sparkles" testID="today-try" onPress={() => openLook(!worn)} />)}
     </Animated.View>
   ) : pick ? (
     <Animated.View entering={enter(60)} style={heroRow}>
-      <Pressy onPress={() => wearOnMannequin(pick.look)} accessibilityRole="button" accessibilityLabel={`Today's look: ${pick.look.reason}`} scaleTo={0.99} testID="today-look">
+      <Pressy onPress={() => tryOnLook(pick.look)} accessibilityRole="button" accessibilityLabel={`Today's look: ${pick.look.reason}`} scaleTo={0.99} testID="today-look">
         <Collage pieces={pick.look.itemIds.map((id) => pieces[id] ?? { id })} width={heroW} seed={pick.look.itemIds.join()} ratio={heroH / heroW} bg={palette.champagneSoft} />
       </Pressy>
       {caption(pick.section.title, pick.look.reason, <>
-        <Btn size="m" title="Wear it" icon="figure.stand" testID="today-wear" onPress={() => wearOnMannequin(pick.look)} />
+        <Btn size="m" title="Try it on" icon="sparkles" testID="today-try" onPress={() => tryOnLook(pick.look)} />
         <IconBtn name={saver.isSaved(pick.look) ? 'bookmark.fill' : 'bookmark'} label="Save look" testID="today-save" onPress={() => void saver.save(pick.section, pick.look)} />
       </>)}
     </Animated.View>
@@ -138,11 +135,11 @@ export default function Today() {
         {s.pairs?.length
           ? rail(s.pairs.map((p, j) => (
             <PairCard key={j} pair={p} pieces={pieces} width={pairW} partner={cp.Name} testID={`feed-${s.id}-${j}`}
-              sent={sender.isSent(p)} sending={sender.busy(p)} onWear={() => wearOnMannequin(p.mine)} onSend={() => void sender.send(p)} />
+              sent={sender.isSent(p)} sending={sender.busy(p)} onTry={() => tryOnLook(p.mine)} onSend={() => void sender.send(p)} />
           )), `feed-${s.id}-rail`)
           : rail(ls.map((l: FeedLook, j) => (
             <LookCard key={l.itemIds.join()} look={l} pieces={pieces} width={cardW} testID={`feed-${s.id}-${j}`}
-              saved={saver.isSaved(l)} saving={saver.busy(l)} onWear={() => wearOnMannequin(l)} onSave={() => void saver.save(s, l)} />
+              saved={saver.isSaved(l)} saving={saver.busy(l)} onTry={() => tryOnLook(l)} onSave={() => void saver.save(s, l)} />
           )), `feed-${s.id}-rail`)}
       </Animated.View>
     );

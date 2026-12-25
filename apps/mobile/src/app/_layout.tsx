@@ -67,7 +67,6 @@ function Nav() {
           <Stack.Screen name="profile" options={{ presentation: 'modal', contentStyle: { backgroundColor: t.bgGrouped } }} />
           <Stack.Screen name="premium" options={{ ...sheet, sheetAllowedDetents: [0.86, 1], contentStyle: { backgroundColor: t.brand } }} />
           <Stack.Screen name="dress" options={{ presentation: 'modal', contentStyle: { backgroundColor: t.bg } }} />
-          <Stack.Screen name="mannequin" options={{ presentation: 'modal', contentStyle: { backgroundColor: t.bg } }} />
           <Stack.Screen name="add" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />
           <Stack.Screen name="import" options={{ ...sheet, sheetAllowedDetents: [0.7, 1] }} />
           <Stack.Screen name="change" options={{ ...sheet, sheetAllowedDetents: [0.62, 1] }} />

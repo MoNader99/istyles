@@ -5,8 +5,6 @@ export interface Category { slug: string; name: string }
 export interface WardrobeItem {
   id: string; name: string; brand?: string | null; colors: string[]; pattern?: string | null; status: 'PROCESSING' | 'READY' | 'FAILED';
   originalAssetId?: string | null; processedAssetId?: string | null; category?: Category | null; isFavorite?: boolean;
-  /** The piece on an invisible mannequin, seen from the front (transparent background): what the mannequin wears. */
-  frontAssetId?: string | null;
   aiLabels?: { isMock?: boolean; provider?: string; confidence?: number; attributes?: { type?: string | null } | null; shape?: Record<string, unknown> | null } | null; userCorrected: boolean; priceMinor?: number | null; currency?: string | null;
 }
 export interface Outfit {
@@ -20,7 +18,7 @@ export interface ImportPreview {
 }
 export interface TryOnResult { id: string; assetId: string; isMock: boolean; disclaimer: string; provider: string; editOfId?: string | null; instruction?: string | null }
 export interface TryOnRequest { id: string; status: 'PENDING' | 'COMPLETED' | 'FAILED'; results: TryOnResult[] }
-export interface Piece { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null; frontAssetId?: string | null; category?: Category | null; colors?: string[]; status?: string; brand?: string | null }
+export interface Piece { id: string; name: string; processedAssetId?: string | null; originalAssetId?: string | null; category?: Category | null; colors?: string[]; status?: string; brand?: string | null }
 /** One entry of the try-on history: the request, its results and the pieces that were tried on. */
 export interface TryOnEntry extends TryOnRequest { personAssetId: string; garmentItemIds: string[]; outfitId?: string | null; outfitName?: string | null; createdAt: string; archivedAt?: string | null; pieces: Piece[] }
 export interface Me {

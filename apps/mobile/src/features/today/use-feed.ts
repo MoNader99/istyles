@@ -22,8 +22,8 @@ export function useTodayFeed() {
   return useQuery({ queryKey: FEED, queryFn: ai.feed, staleTime: 5 * 60_000 });
 }
 
-/** The Fitting room with these pieces on the mannequin (no AI, instant). n makes the same look dress again. */
-export const wearOnMannequin = (l: FeedLook) =>
+/** The Fitting room with these pieces chosen, to try on with your photo. n brings the same look back after another. */
+export const tryOnLook = (l: FeedLook) =>
   router.navigate({ pathname: '/tryon', params: { items: l.itemIds.join(','), n: String(Date.now()) } });
 
 /** Keep a feed look as one of my looks; a second tap opens it. */

@@ -227,3 +227,13 @@
   (undo data in `.local/fronts-undo-2026-12-25.json`).
 - Tests: mannequin 110; API unit 93, e2e 69; mobile tsc and lint clean; `smoke --ios` passed (running app, 0 errors).
 
+## 2026-12-25 (late): mannequin hidden from the app (founder: it still looks bad)
+- The app no longer shows or names it: the Fitting room is the photo try-on only (no Mannequin/Your photo switch,
+  poses or body button), Today has no "Wear it on your mannequin", and the `/mannequin` body editor is not a screen.
+- A look tapped on Today opens the Fitting room with that look chosen ("From Today", first among the looks) to try on
+  with your photo; the card's mark is the try-on sparkle.
+- The app's mannequin code is parked, imported by nothing, in `apps/mobile/src/features/mannequin` (README there;
+  the wiring to bring it back is in e9e3c35). `packages/mannequin`, its API and the data are unchanged. Front views
+  (paid AI) are not needed by the app now; nothing was turned on.
+- Tests: mobile tsc and lint clean; a Maestro tap-through on the iOS simulator (Today, a look, the Fitting room: no
+  mannequin anywhere, "From Today" chosen, "Try the look on" ready); `smoke --ios` passed (0 errors).

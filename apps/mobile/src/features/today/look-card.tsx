@@ -6,23 +6,23 @@ import { useTheme } from '../../ui/theme';
 
 const piecesOf = (l: FeedLook, pieces: Record<string, FeedCard>) => l.itemIds.map((id) => pieces[id] ?? { id });
 
-/** The small mark on a look that says a tap puts it on the mannequin. */
-const WearMark = () => (
+/** The small mark on a look that says a tap tries it on. */
+const TryMark = () => (
   <View pointerEvents="none" style={{ position: 'absolute', right: 10, bottom: 10, width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,252,246,0.92)' }}>
-    <Icon name="figure.stand" size={15} color="#17160F" weight="medium" />
+    <Icon name="sparkles" size={15} color="#17160F" weight="medium" />
   </View>
 );
 
-/** A ready-made look: the pieces as a flat lay (tap: on the mannequin), one line on what it is, and save. */
-export function LookCard({ look, pieces, width, saved, saving, onWear, onSave, testID }: {
-  look: FeedLook; pieces: Record<string, FeedCard>; width: number; saved: boolean; saving: boolean; onWear: () => void; onSave: () => void; testID?: string;
+/** A ready-made look: the pieces as a flat lay (tap: try it on), one line on what it is, and save. */
+export function LookCard({ look, pieces, width, saved, saving, onTry, onSave, testID }: {
+  look: FeedLook; pieces: Record<string, FeedCard>; width: number; saved: boolean; saving: boolean; onTry: () => void; onSave: () => void; testID?: string;
 }) {
   const t = useTheme();
   return (
     <View style={{ width, gap: 10 }}>
-      <Pressy onPress={onWear} scaleTo={0.98} testID={testID} accessibilityRole="button" accessibilityLabel={`${look.reason}. Wear it on your mannequin`}>
+      <Pressy onPress={onTry} scaleTo={0.98} testID={testID} accessibilityRole="button" accessibilityLabel={`${look.reason}. Try it on`}>
         <Collage pieces={piecesOf(look, pieces)} width={width} seed={look.itemIds.join()} ratio={1.22} />
-        <WearMark />
+        <TryMark />
       </Pressy>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
         <Txt v="footnote" color={t.text2} numberOfLines={2} style={{ flex: 1 }}>{look.reason}</Txt>
@@ -35,8 +35,8 @@ export function LookCard({ look, pieces, width, saved, saving, onWear, onSave, t
 }
 
 /** A look for each of you, side by side, why they match, and one tap to send it. */
-export function PairCard({ pair, pieces, width, partner, sent, sending, onWear, onSend, testID }: {
-  pair: FeedPair; pieces: Record<string, FeedCard>; width: number; partner: string; sent: boolean; sending: boolean; onWear: () => void; onSend: () => void; testID?: string;
+export function PairCard({ pair, pieces, width, partner, sent, sending, onTry, onSend, testID }: {
+  pair: FeedPair; pieces: Record<string, FeedCard>; width: number; partner: string; sent: boolean; sending: boolean; onTry: () => void; onSend: () => void; testID?: string;
 }) {
   const t = useTheme();
   const half = (width - 8) / 2;
@@ -48,7 +48,7 @@ export function PairCard({ pair, pieces, width, partner, sent, sending, onWear, 
   );
   return (
     <View style={{ width, gap: 10 }}>
-      <Pressy onPress={onWear} scaleTo={0.99} testID={testID} accessibilityRole="button" accessibilityLabel={`${pair.reason} Wear your half on your mannequin`}
+      <Pressy onPress={onTry} scaleTo={0.99} testID={testID} accessibilityRole="button" accessibilityLabel={`${pair.reason} Try your half on`}
         style={{ flexDirection: 'row', gap: 8 }}>
         {side(pair.mine, 'You', pair.mine.itemIds.join())}
         {side(pair.theirs, partner, pair.theirs.itemIds.join())}
