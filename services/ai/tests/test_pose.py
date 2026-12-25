@@ -398,8 +398,15 @@ def test_the_studio_photo_is_drawn_once_and_a_face_that_does_not_match_asks_for_
     assert [j.seeds for j in jobs] == [[22]]                           # one drawing, no second try
     assert r["poses"] == [] and "face match" in r["rejected"][0]["why"]
     assert r["rejected"][0]["tip"] == render.FACE_TIP and "good light" in r["rejected"][0]["tip"]
+    same = {"v": False}                                                # so far off it reads as someone else: same tip
+    monkeypatch.setattr(P, "check_suggestion", lambda o, g, pid, **_: {"usable": not (same["v"] is False), "identity": {"same": same["v"], "score": score["v"]}})
+    score["v"] = 0.22
+    with TestClient(app_, client=("127.0.0.1", 5000)) as c:
+        r = c.post("/render/poses", data={"studio": "true", "seed": "25"}, files={"person": ("p.png", out)}).json()
+    assert r["poses"] == [] and r["rejected"][0]["tip"] == render.FACE_TIP and "face match" in r["rejected"][0]["why"]
+    same["v"] = True
     score["v"] = 0.60                                                  # a close face: kept, from the one drawing
     with TestClient(app_, client=("127.0.0.1", 5000)) as c:
         r = c.post("/render/poses", data={"studio": "true", "seed": "29"}, files={"person": ("p.png", out)}).json()
-    assert [j.seeds for j in jobs][1:] == [[29]] and len(r["poses"]) == 1 and "draws" not in r["poses"][0]
+    assert jobs[-1].seeds == [29] and len(r["poses"]) == 1 and "draws" not in r["poses"][0]
     assert r["rejected"] == []

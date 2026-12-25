@@ -652,6 +652,9 @@ async def render_poses(request: Request, person: UploadFile = File(...), poses: 
             # every try-on starts from the studio photo: a face that only loosely matches is not good enough
             chk = {**chk, "usable": False, "why": f"face match {score} below {need} for a studio photo"
                                                     + (" (mean over their photos)" if across else ""), "tip": FACE_TIP}
+        if studio and not chk["usable"] and (chk.get("identity") or {}).get("same") is False and not chk.get("tip"):
+            # a face so far off it reads as someone else (0.22 on his fitting-room selfie, 2026-12-25): the same advice
+            chk = {**chk, "why": chk.get("why") or f"face match {score}: not the same person", "tip": FACE_TIP}
         if studio and chk["usable"] and build.get("over") is False:
             # a body drawn heavier than the photo is never the base picture (the founder drawn chunky, 2026-12-25)
             try:
